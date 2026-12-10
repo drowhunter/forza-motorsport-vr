@@ -260,7 +260,11 @@ bool Initialise(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
     g_originalWndProc = reinterpret_cast<WNDPROC>(
         ::SetWindowLongPtrW(g_window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&WndProc)));
     ShrinkWindow(desc);
-    hooks12::InstallInputBlock();
+    if (vr12::GetSettings().inputHook.load()) {
+        hooks12::InstallInputBlock();
+    } else {
+        GVR_WARN("input_hook = 0: XInputGetState not wrapped (bisection switch)");
+    }
     GVR_INFO("overlay ready (menu key code %d)", vr12::GetSettings().keyMenu.load());
     return true;
 }

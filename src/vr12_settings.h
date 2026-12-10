@@ -70,6 +70,17 @@ struct Settings {
     // they receive. 40-45: also apply the held developer test pose to the
     // matrix passed to that vtable slot, to prove the seam by its effect.
     std::atomic<int> cameraProbe{0};
+    // Head pose composed into the main view (CPresentationCamera slot 40).
+    std::atomic<bool> cameraSeam{true};
+    // Wrap the game's Streamline (DLSS) calls for AFW (read at start-up).
+    std::atomic<bool> dlssGuides{true};
+    // Bisection switches for start-up problems (read at start-up): skip the
+    // OpenXR session / the per-frame overlay and HUD diagnostics.
+    std::atomic<bool> startXr{true};
+    std::atomic<bool> frameDiagnostics{true};
+    // Inline patch of xinput1_4!XInputGetState for input blocking. Off: the
+    // game exits within seconds of it (docs/ENGINE-NOTES.md, "Tamper checks").
+    std::atomic<bool> inputHook{false};
     // Multiplies the overlay's size (which already follows the resolution).
     std::atomic<float> menuScale{1.0f};
     // Side of the square render resolution written into the game's config for

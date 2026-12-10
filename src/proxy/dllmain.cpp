@@ -7,9 +7,11 @@
 #include <windows.h>
 
 #include "hooks/dx12_hooks.h"
+#include "common/crash_log.h"
 #include "common/util/log.h"
 #include "common/util/paths.h"
 #include "vr12_game.h"
+#include "vr12_settings.h"
 #include "vr12_game_config.h"
 #include "integrations/upscaler_guides.h"
 
@@ -22,6 +24,7 @@ DWORD WINAPI InitThread(LPVOID) {
 
     log::Init(false);
     log::SetMinLevel(log::Level::Trace);
+    crashlog::Install();
 
     GVR_INFO("ForzaMotorsportVR %s starting in %ls", FMVR_VERSION, ProcessName().c_str());
     GVR_INFO("game directory: %ls", ModuleDirectory().c_str());
@@ -49,7 +52,9 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
             }
             fmvr::vr12::ApplyGameConfigAtStartup();
             // Before the game's code runs and looks Streamline up.
-            fmvr::guides::InstallEarly();
+            if (fmvr::vr12::GetSettings().dlssGuides.load()) {
+                fmvr::guides::InstallEarly();
+            }
             HANDLE thread = ::CreateThread(nullptr, 0, &InitThread, nullptr, 0, nullptr);
             if (thread != nullptr) {
                 ::CloseHandle(thread);
@@ -61,6 +66,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
             if (!g_active) {
                 break;
             }
+            fmvr::crashlog::NoteProcessDetach(reserved != nullptr);
             if (reserved == nullptr) {
                 fmvr::hooks12::RemoveDx12Hooks();
             }

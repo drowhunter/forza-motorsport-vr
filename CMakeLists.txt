@@ -92,6 +92,7 @@ add_library(ForzaMotorsportVR SHARED
     src/common/ui/restart_dialog.cpp
     src/common/recenter_origin.cpp
     src/common/rtti.cpp
+    src/common/crash_log.cpp
     src/common/util/log.cpp
     src/common/util/paths.cpp
     src/common/sigscan.cpp

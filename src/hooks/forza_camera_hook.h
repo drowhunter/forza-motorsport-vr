@@ -4,24 +4,25 @@ namespace fmvr::forza {
 
 // Where the head pose meets Forza Motorsport's camera.
 //
-// GridLegendsVR hooked the engine's own "set camera transform" command
-// (memory/dx12_camera_transform.h, OnCameraTransform): a 4x4 world matrix,
-// rows right / up / backward / position, composed with the eye pose before
-// the renderer used it, so culling and every derived buffer followed.
-// The same callback is the target here. What is still missing is the Forza
-// site that calls it: no camera seam has been proven yet (docs/STATUS.md,
-// docs/ENGINE-NOTES.md "Camera"). Until one is, the mod runs the headset as
-// a virtual screen: the whole game on a flat panel, with the overlay,
-// recentring and every UI setting working, but no head-tracked cockpit.
+// The seam is CPresentationCamera's vtable slot 40, which receives the world-
+// to-view matrix of every presentation camera once per frame (row vectors,
+// left-handed, camera looking down +Z). For the main view (picked by the
+// camera's own aspect / FOV fields) the headset eye pose, mirrored in Z, is
+// composed into that matrix before the game stores it, so culling and every
+// derived pass follow. Proven by screenshot difference and with xrsim
+// (docs/ENGINE-NOTES.md, "Camera seam").
 //
-// InstallCameraHook() does the read-only groundwork for the hunt: it finds
-// the vtables of the presentation-camera classes the earlier attempt named
-// (Camera::CCamCockpit, CPresentationCamera, ...) through RTTI and logs
-// them with their RVAs. Returns true only once a proven seam is installed.
+// The tables are found through RTTI at start-up (no RVAs). camera_probe in
+// forzavr.ini adds logging of slots 40-44, object dumps (Delete) and test-pose
+// routing (Insert); camera_seam = 0 turns the seam off (virtual screen only).
 bool InstallCameraHook();
 void RemoveCameraHook();
 
-// True once a proven camera seam is installed (head tracking on track).
+// True once the camera seam is installed (head tracking on track).
 bool CameraHookActive();
+
+// Once a frame (from Present): switches the headset between the immersive
+// view and the virtual screen as the game's main 3D view comes and goes.
+void Tick();
 
 }  // namespace fmvr::forza

@@ -15,6 +15,7 @@
 #include "hooks/forza_camera_hook.h"
 #include "proxy/proxy.h"
 #include "hooks/dx12_hud_survey.h"
+#include "vr12_settings.h"
 #include "hooks/dx12_shader_hunter.h"
 #include "common/vtable_hook.h"
 #include "memory/dx12_camera_transform.h"
@@ -1412,6 +1413,7 @@ UINT BeforePresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
 
     // Developer test keys for the camera path (Debug tab).
     mem::PollCameraTransformTestKey();
+    forza::Tick();
 
     HudSurveyOnPresent(swapChain);
     ShaderHunterOnPresent();
@@ -1526,14 +1528,23 @@ void OnSwapChainCreated(IUnknown* pDevice, IDXGISwapChain* swapChain, const char
                                           reinterpret_cast<void*>(&AfwExecuteDetour))) {
                 GVR_ERROR("AFW: queue submission observer unavailable; AFW cannot capture");
             }
-            xr12::StartHeadTracker(realDevice, queue);
+            const vr12::Settings& settings = vr12::GetSettings();
+            if (settings.startXr.load()) {
+                xr12::StartHeadTracker(realDevice, queue);
+            } else {
+                GVR_WARN("start_xr = 0: no OpenXR session (bisection switch)");
+            }
             queue->AddRef();
             g_gameQueue = queue;
-            if (!InstallHudSurveyHooks(realDevice)) {
-                GVR_WARN("hud survey hooks not installed");
-            }
-            if (!InstallShaderHunterHooks(realDevice)) {
-                GVR_WARN("shader hunter hook not installed");
+            if (settings.frameDiagnostics.load()) {
+                if (!InstallHudSurveyHooks(realDevice)) {
+                    GVR_WARN("hud survey hooks not installed");
+                }
+                if (!InstallShaderHunterHooks(realDevice)) {
+                    GVR_WARN("shader hunter hook not installed");
+                }
+            } else {
+                GVR_WARN("frame_diagnostics = 0: HUD survey and shader hunter off");
             }
             realDevice->Release();
         } else {

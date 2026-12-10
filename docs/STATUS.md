@@ -1,44 +1,44 @@
 # Status: ForzaMotorsportVR
 
-_Last updated: 2026-12-10 (repo created from GridLegendsVR; camera probe written, not run)_
+_Last updated: 2026-12-10 (camera seam found and proven on the monitor and in xrsim)_
 
 ## Where things stand
 
 | Piece | State | Proven by |
 |---|---|---|
-| Build (dxgi.dll proxy, 20 exports at System32 ordinals) | Builds clean, no dxgi/d3d12 import | [S] build + pefile |
-| Unit tests (gesture, mono view, window size, recenter, RTTI, AFW x2) | All pass | [S] |
-| Proxy loads in the game, writes `forzavr.log` | Not run yet | - |
-| Present / Present1 / direct-queue hooks | Written, not run | - |
-| Streamline (DLSS) guide capture for AFW | Written, struct layouts from memory, not run | - |
-| Camera: RTTI census of camera classes | Ran offline on the exe (`tools/rtti_census`) | [S] |
-| Camera: seam | **None proven.** Probe on CPresentationCamera slots 40/42/43/44 written (`camera_probe`), not run | - |
-| Picture in the headset | Not run (virtual screen until a camera seam exists) | [H] |
-| Overlay (copied from GridLegendsVR) | Builds; OptiScaler parts removed | - |
-| HUD split | Not started (Legends shader hashes do not apply) | - |
-| Game config (settings file) | Location unknown | - |
-| Installer | Copied GridVR bat, not adapted | - |
+| Build, 7 unit tests | Pass | [S] |
+| Proxy loads, `forzavr.log`, Present + DIRECT queue | Working | [S] log |
+| Game stays up with the mod | Yes, with `input_hook = 0` (default) | [S] |
+| OpenXR session | Starts on xrsim; session runs | [S] |
+| Camera seam (CPresentationCamera slot 40) | **Working**: head pose moves the 3D view, all directions right | [S] screenshots + xrsim |
+| Stereo eyes | Two eyes at +-3.5 cm in xrsim dumps, alternate-eye | [S] xrsim dump; depth [H] |
+| Picture in a real headset | Not tried | [H] |
+| Immersive vs virtual screen | Immersive whenever a main 3D view exists, **menus included** (garage camera) | [S] |
+| Immersive drop-outs | Seen several times for ~9.5 s each; diagnostic logging added, cause unknown | [S] |
+| FOV to match the headset | Not done: game renders its own 16:9 FOV, cropped into the eye | [S] |
+| Input blocking while menu open | Off (XInput patch kills the game) | [S] |
+| Streamline (DLSS) guides for AFW | Wrapped (slSetTag / slSetConstants / slEvaluateFeature found); layouts not yet checked | - |
+| AFW camera base matrix | Not wired for Forza | - |
+| HUD split, game config, installer | Not started | - |
 
 ## What is deployed
 
-Nothing. The game folder still has the user's ReShade (`dxgi.dll_`, disabled)
-and Geo3D files. No file of ours has been copied there.
+`Z:\SteamLibrary\steamapps\common\Forza Motorsport\dxgi.dll` = current
+build (camera seam on, probe off). No `forzavr.ini` (defaults). The user's
+ReShade `dxgi.dll_` is untouched. `forzavr_origin.ini` and `xrsim.log` were
+written by test runs. The game's own settings now use the **Cockpit** camera
+(Gameplay & HUD > Camera View), changed during the hunt.
 
 ## Open issues
 
-- The game folder looks copied from another machine; no
-  `%LOCALAPPDATA%\Forza Motorsport` folder exists. Settings file unknown.
-- Streamline `sl::Constants` / `sl::ResourceTag` offsets are unverified: the
-  first calls are dumped raw to the log so they can be checked.
-- Console title in `log.cpp` still says GridVR; dead OptiScaler quad code in
-  `xr_head_tracker.cpp`.
+- Menus go immersive (the garage camera passes the main-view test).
+- Immersive drop-outs of ~9.5 s (see the new log line "last main view ...").
+- FOV: writing `+0x178` has no effect; find where the projection is built,
+  or use the game's own Custom Camera FOV.
+- AFW: `xr12::SetRenderCameraBase` expects Legends' convention; not called.
 
 ## Next
 
-1. [S] `vrmod.py check`, then launch the game with the proxy (stage
-   `dxgi.dll` into the game folder), confirm `forzavr.log` shows the direct
-   queue and Present. Needs the game not to be running under the user.
-2. [S] With `camera_probe = 1`: read which camera objects call which slots
-   and the matrices they carry, in cockpit view in a Free Play race.
-3. [S] With `camera_probe = 44` (then 40), developer keys on: hold F7 and
-   compare screenshots. A change proves the seam.
+1. [H] First headset test (HEADSET-TESTS round 1).
+2. [S] Race / menu flag for immersive switching; drop-out cause.
+3. [S] FOV seam.

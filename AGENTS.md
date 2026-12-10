@@ -17,9 +17,12 @@ follow it. Then start at `docs/STATUS.md`.
 - **No debugger, no Cheat Engine, no RenderDoc on this game.** The earlier
   attempt (`D:\_vrsrc\ForzaMotorsportVR`) saw the game exit under each. Probe
   from inside the mod's DLL only (`inwatch`, the camera probe, the logs).
+- Test automation and the menu route: `tools/automation/README.md`.
 - Part of the exe's code is encrypted on disk; read live code from inside
   the process when the static bytes make no sense.
 - Never install drivers. Only the user can verify what is seen in the headset.
+- **No inline code patches** (the XInput patch killed the game in 8 s).
+  Vtable and IAT patches are tolerated.
 - Offline / Free Play only. Never test online modes.
 - Project documents live in `docs/`: `STATUS`, `ROADMAP`, `PLAN`,
   `ENGINE-NOTES` (measured facts with how they were verified), `DECISIONS`

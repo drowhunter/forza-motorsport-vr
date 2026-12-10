@@ -23,7 +23,7 @@ void OnCameraTransform(float* matrix, void* viewHolder);
 void OnCameraProjection(float* params, void* viewHolder);
 
 // Test inputs for use without a headset, each active while its key is held:
-// F6 leans 0.3 m right, F7 looks 30 degrees left, F8 looks 20 degrees up, F9
+// F1 leans 0.3 m right, F2 looks 30 degrees left, F3 looks 20 degrees up, F4
 // forces a 90 x 90 degree field of view. Home recentres the headset. Polls
 // the keys and logs changes; call once a frame from anywhere.
 void PollCameraTransformTestKey();

@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -11,12 +12,15 @@
 #include "common/vtable_hook.h"
 #include "common/xr_math.h"
 #include "memory/dx12_camera_transform.h"
+#include "openxr/xr_head_tracker.h"
 #include "vr12_settings.h"
 
 namespace fmvr::forza {
 namespace {
 
 std::atomic<bool> g_active{false};
+bool g_seamEnabled = true;
+int g_probeLevel = 0;
 
 // RTTI names from the earlier ForzaMotorsportVR attempt's static census
 // (D:\_vrsrc\ForzaMotorsportVR\docs\CAMERA_FINDINGS.md). Leads only.
@@ -40,7 +44,7 @@ const char* const kCameraClasses[] = {
 // SetReverseDepthProjectionTransform and SetCameraTransform. Unproven.
 //
 // Probe level 1 only logs. Level 40..45 also composes the held developer test
-// pose (F6 lean, F7 look left, F8 look up; F9 halves the projection scale) on
+// pose (F1 lean, F2 look left, F3 look up; F4 halves the projection scale) on
 // a copy of the matrix passed to that slot. The game's own matrix is never
 // written. The seam is proven when the screenshot changes.
 // ---------------------------------------------------------------------------
@@ -49,12 +53,12 @@ constexpr size_t kProbeSlots[] = {40, 42, 43, 44};
 constexpr size_t kProbeCount = sizeof(kProbeSlots) / sizeof(kProbeSlots[0]);
 constexpr ULONGLONG kSummaryEveryMs = 2000;
 constexpr ULONGLONG kSummaryForMs = 60000;
-constexpr int kMaxObjects = 32;
+constexpr int kMaxObjects = 64;
 
 using SetMatrixFn = void*(__fastcall*)(void* self, const float* matrix);
 
 VTableHook g_hooks[kProbeCount];
-int g_applySlot = 0;
+std::atomic<int> g_applySlot{0};
 
 struct Seen {
     void* object;
@@ -67,6 +71,7 @@ ULONGLONG g_firstCall = 0;
 ULONGLONG g_lastSummary = 0;
 bool g_summaryDone = false;
 bool g_appliedLogged = false;
+std::atomic<bool> g_dumpAll{false};
 
 bool SafeCopyMatrix(const float* source, float* out) {
     __try {
@@ -83,6 +88,36 @@ void LogMatrix(const char* what, size_t slot, const void* object, const float* m
              "  [% .4f % .4f % .4f % .4f]\n  [% .4f % .4f % .4f % .4f]",
              what, slot, object, m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9],
              m[10], m[11], m[12], m[13], m[14], m[15]);
+}
+
+// The first 0x300 bytes of a camera object, as floats, once (after its
+// first slot-40 call), to tell the main view from the mirror and the rest.
+void DumpObject(const void* object) {
+    float block[0x400 / 4];
+    __try {
+        std::memcpy(block, object, sizeof(block));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    // Pointers in the object that lead to polymorphic objects of the game
+    // (owner, view, ...), by class name.
+    const HMODULE game = ::GetModuleHandleW(nullptr);
+    const auto* qwords = reinterpret_cast<const void* const*>(block);
+    for (int i = 0; i < 0x400 / 8; ++i) {
+        const void* pointer = qwords[i];
+        if (pointer == nullptr || reinterpret_cast<uintptr_t>(pointer) < 0x10000) {
+            continue;
+        }
+        if (const char* name = rtti::ClassNameOf(game, pointer)) {
+            GVR_INFO("camera probe: obj %p +0x%03X -> %p %s", object, i * 8, pointer, name);
+        }
+    }
+    for (int row = 0; row < 0x400 / 64; ++row) {
+        const float* f = block + row * 16;
+        GVR_INFO("camera probe: obj %p +0x%03X: %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g",
+                 object, row * 64, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9],
+                 f[10], f[11], f[12], f[13], f[14], f[15]);
+    }
 }
 
 // Logs the first matrix each object sends through each slot, and every two
@@ -124,6 +159,22 @@ void Record(size_t index, void* object, const float* matrix) {
 
     if (first && SafeCopyMatrix(matrix, copy)) {
         LogMatrix("first matrix", kProbeSlots[index], object, copy);
+    }
+    if (first && index == 0) {
+        DumpObject(object);
+    }
+    if (g_dumpAll.exchange(false)) {
+        GVR_INFO("camera probe: dump of %d objects (Delete key)", count);
+        Seen all[kMaxObjects];
+        ::AcquireSRWLockShared(&g_lock);
+        const int n = g_seenCount;
+        std::memcpy(all, g_seen, sizeof(Seen) * static_cast<size_t>(n));
+        ::ReleaseSRWLockShared(&g_lock);
+        for (int i = 0; i < n; ++i) {
+            GVR_INFO("  obj %p calls: s40 %u, s42 %u, s43 %u, s44 %u", all[i].object,
+                     all[i].calls[0], all[i].calls[1], all[i].calls[2], all[i].calls[3]);
+            DumpObject(all[i].object);
+        }
     }
     if (summarise) {
         GVR_INFO("camera probe: %d camera objects after %llu ms", count, now - g_firstCall);
@@ -192,17 +243,49 @@ bool TestPose(float* h, float* inverse) {
 
 // Returns the matrix to hand on: the game's own, or a modified copy in
 // `scratch` when this slot is the one being tested and a test key is held.
+// Insert (developer keys on) cycles the slot the test pose goes to: off, 40, 44,
+// 42 (projection; F4 zooms), so each can be tried without a restart.
+void PollApplySlotKey() {
+    static std::atomic<bool> wasDown{false};
+    const bool down = vr12::GetSettings().devKeys.load() &&
+                      (::GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+    if (down && !wasDown.exchange(true)) {
+        static const int kCycle[] = {0, 40, 44, 42};
+        int next = 0;
+        for (int i = 0; i < 4; ++i) {
+            if (kCycle[i] == g_applySlot.load()) {
+                next = kCycle[(i + 1) % 4];
+            }
+        }
+        g_applySlot.store(next);
+        GVR_INFO("camera probe: test pose now goes to slot %d (0 = none)", next);
+    } else if (!down) {
+        wasDown.store(false);
+    }
+    static std::atomic<bool> delWasDown{false};
+    const bool del = vr12::GetSettings().devKeys.load() &&
+                     (::GetAsyncKeyState(VK_DELETE) & 0x8000) != 0;
+    if (del && !delWasDown.exchange(true)) {
+        g_dumpAll.store(true);
+    } else if (!del) {
+        delWasDown.store(false);
+    }
+}
+
 const float* Probe(size_t index, void* self, const float* matrix, float* scratch) {
     Record(index, self, matrix);
+    if (index == 0) {
+        PollApplySlotKey();
+    }
     const size_t slot = kProbeSlots[index];
-    if (static_cast<int>(slot) != g_applySlot || !SafeCopyMatrix(matrix, scratch)) {
+    if (static_cast<int>(slot) != g_applySlot.load() || !SafeCopyMatrix(matrix, scratch)) {
         return matrix;
     }
     float original[16];
     std::memcpy(original, scratch, sizeof(original));
     bool changed = false;
     if (slot == 42 || slot == 43) {
-        if (mem::CameraTestKeys() & 8u) {  // F9: zoom out by halving the x / y scale
+        if (mem::CameraTestKeys() & 8u) {  // F4: zoom out by halving the x / y scale
             scratch[0] *= 0.5f;
             scratch[5] *= 0.5f;
             changed = true;
@@ -233,10 +316,205 @@ const float* Probe(size_t index, void* self, const float* matrix, float* scratch
     return changed ? scratch : matrix;
 }
 
+
+// ---------------------------------------------------------------------------
+// The seam (proven 2026-12-10 by screenshot difference, docs/ENGINE-NOTES.md):
+// slot 40 receives the main view's world-to-view matrix, row vectors, in a
+// LEFT-handed frame (camera looks down +Z of the view). Composing a head pose
+// there moves the picture, culling included. OpenXR poses are right-handed
+// (-Z forward), so they are mirrored in Z first: q -> (-x, -y, z, w),
+// p -> (x, y, -z).
+//
+// The main view is told apart by the fields the presentation camera keeps:
+// +0x174 aspect ratio and +0x178 vertical field of view in degrees. The
+// rear-view mirror is 3 : 1 at 15 degrees, reflection cube faces 1 : 1 at
+// exactly 90, shadow views are orthographic (field of view 90, aspect 1).
+// ---------------------------------------------------------------------------
+
+constexpr ULONGLONG kImmersiveTimeoutMs = 500;
+std::atomic<void*> g_mainView{nullptr};
+std::atomic<ULONGLONG> g_mainSeen{0};
+std::atomic<bool> g_immersive{false};
+std::atomic<bool> g_poseLogged{false};
+
+bool ReadFloat(const void* object, size_t offset, float* out) {
+    __try {
+        *out = *reinterpret_cast<const float*>(static_cast<const uint8_t*>(object) + offset);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool LooksLikeMainView(const void* object) {
+    float aspect = 0.0f;
+    float fov = 0.0f;
+    if (!ReadFloat(object, 0x174, &aspect) || !ReadFloat(object, 0x178, &fov)) {
+        return false;
+    }
+    if (!(fov >= 20.0f && fov <= 170.0f) || !(aspect > 0.3f && aspect < 2.9f)) {
+        return false;
+    }
+    const bool cubeFace = std::fabs(aspect - 1.0f) < 1e-3f && std::fabs(fov - 90.0f) < 1e-3f;
+    return !cubeFace;
+}
+
+// Rigid transform in row-vector form (rows: rotated x / y / z axes, then the
+// offset) and its inverse.
+void Rigid(const XrQuaternionf& q, const float* t, float* h, float* inverse) {
+    using namespace xrmath;
+    const Vec3 axes[3] = {Rotate(q, Vec3{1, 0, 0}), Rotate(q, Vec3{0, 1, 0}),
+                          Rotate(q, Vec3{0, 0, 1})};
+    std::memset(h, 0, 16 * sizeof(float));
+    std::memset(inverse, 0, 16 * sizeof(float));
+    for (int r = 0; r < 3; ++r) {
+        const float row[3] = {axes[r].x, axes[r].y, axes[r].z};
+        for (int c = 0; c < 3; ++c) {
+            h[r * 4 + c] = row[c];
+            inverse[c * 4 + r] = row[c];
+        }
+    }
+    h[12] = t[0];
+    h[13] = t[1];
+    h[14] = t[2];
+    h[15] = inverse[15] = 1.0f;
+    for (int c = 0; c < 3; ++c) {
+        inverse[12 + c] = -(t[0] * inverse[0 * 4 + c] + t[1] * inverse[1 * 4 + c] +
+                            t[2] * inverse[2 * 4 + c]);
+    }
+}
+
+// The pose for the frame being built (right-handed, OpenXR): one eye of the
+// headset on track, with the held developer test pose on top. False when
+// there is nothing to apply.
+bool SeamPose(XrPosef* pose) {
+    using namespace xrmath;
+    const unsigned keys = mem::CameraTestKeys();
+    xr12::RenderEye eye;
+    const bool tracked = g_immersive.load() && xr12::AcquireRenderEye(&eye);
+    if (tracked) {
+        *pose = eye.pose;
+    } else {
+        *pose = XrPosef{{0, 0, 0, 1}, {0, 0, 0}};
+        if ((keys & 7u) == 0) {
+            return false;
+        }
+    }
+    if (keys & 1u) {
+        pose->position.x += 0.3f;
+    }
+    if (keys & 2u) {  // look left: +30 degrees about +Y (right-handed)
+        pose->orientation = Multiply(pose->orientation, FromAxisAngle({0, 1, 0}, 0.5235988f));
+    }
+    if (keys & 4u) {  // look up: +20 degrees about +X
+        pose->orientation = Multiply(pose->orientation, FromAxisAngle({1, 0, 0}, 0.3490659f));
+    }
+    return true;
+}
+
+// V' = V * H^-1, H the head pose in the game's left-handed view frame.
+void ApplySeam(const float* view, float* out) {
+    XrPosef pose;
+    if (!SeamPose(&pose)) {
+        std::memcpy(out, view, 16 * sizeof(float));
+        if (g_poseLogged.exchange(false)) {
+            GVR_INFO("camera: head pose no longer applied");
+        }
+        return;
+    }
+    const vr12::Settings& settings = vr12::GetSettings();
+    const float scale = settings.unitsPerMetre.load();
+    const XrQuaternionf q{-pose.orientation.x, -pose.orientation.y, pose.orientation.z,
+                          pose.orientation.w};
+    const float t[3] = {(pose.position.x + settings.seatX.load()) * scale,
+                        (pose.position.y + settings.seatY.load()) * scale,
+                        -(pose.position.z + settings.seatZ.load()) * scale};
+    float h[16];
+    float hInverse[16];
+    Rigid(q, t, h, hInverse);
+    Multiply4(view, hInverse, out);
+    if (!g_poseLogged.exchange(true)) {
+        GVR_INFO("camera: head pose applied to the main view");
+    }
+}
+
+// Developer experiment: while Page Up is held, the main view's field of view
+// field (+0x178) is set to 100 degrees, to see whether the game rebuilds its
+// projection from it every frame. Restored on release.
+void FovExperiment(void* main) {
+    static float saved = 0.0f;
+    static bool active = false;
+    const bool down = vr12::GetSettings().devKeys.load() &&
+                      (::GetAsyncKeyState(VK_PRIOR) & 0x8000) != 0;
+    auto* fov = reinterpret_cast<float*>(static_cast<uint8_t*>(main) + 0x178);
+    if (down && !active) {
+        saved = *fov;
+        active = true;
+        GVR_INFO("camera: FOV experiment on (%.1f -> 100)", saved);
+    }
+    if (active) {
+        if (down) {
+            *fov = 100.0f;
+        } else {
+            *fov = saved;
+            active = false;
+            GVR_INFO("camera: FOV experiment off (restored %.1f)", saved);
+        }
+    }
+}
+
+std::atomic<unsigned> g_mainRejected{0};
+std::atomic<float> g_rejectedAspect{0.0f};
+std::atomic<float> g_rejectedFov{0.0f};
+
+bool OnSeamCall(void* self, const float* matrix, float* scratch) {
+    if (!LooksLikeMainView(self)) {
+        if (self == g_mainView.load()) {
+            // Diagnostic for the immersive drop-outs: the elected main view
+            // still being set, but failing the test.
+            float aspect = 0.0f;
+            float fov = 0.0f;
+            ReadFloat(self, 0x174, &aspect);
+            ReadFloat(self, 0x178, &fov);
+            g_rejectedAspect.store(aspect);
+            g_rejectedFov.store(fov);
+            g_mainRejected.fetch_add(1);
+        }
+        return false;
+    }
+    void* previous = g_mainView.exchange(self);
+    if (previous != self) {
+        float aspect = 0.0f;
+        float fov = 0.0f;
+        ReadFloat(self, 0x174, &aspect);
+        ReadFloat(self, 0x178, &fov);
+        GVR_INFO("camera: main view is now %p (aspect %.3f, vertical fov %.1f)", self, aspect,
+                 fov);
+        DumpObject(self);
+    }
+    g_mainSeen.store(::GetTickCount64());
+    FovExperiment(self);
+    float view[16];
+    if (!SafeCopyMatrix(matrix, view)) {
+        return false;
+    }
+    ApplySeam(view, scratch);
+    return true;
+}
+
 template <size_t Index>
 void* __fastcall SetMatrixDetour(void* self, const float* matrix) {
     float scratch[16];
-    const float* passed = Probe(Index, self, matrix, scratch);
+    const float* passed = matrix;
+    if (Index == 0 && g_seamEnabled && OnSeamCall(self, matrix, scratch)) {
+        passed = scratch;
+        if (g_probeLevel > 0) {
+            Record(Index, self, matrix);
+            PollApplySlotKey();
+        }
+    } else if (g_probeLevel > 0) {
+        passed = Probe(Index, self, matrix, scratch);
+    }
     return g_hooks[Index].Original<SetMatrixFn>()(self, passed);
 }
 
@@ -247,40 +525,70 @@ void* const kDetours[kProbeCount] = {
     reinterpret_cast<void*>(&SetMatrixDetour<3>),
 };
 
-// The real (not deferred) CPresentationCamera table: the class itself, at
-// object offset 0. Located by RTTI so a game update does not need an RVA.
-void** FindPresentationCameraTable() {
+// Every table that dispatches to the real CPresentationCamera setters: the
+// class's own and those of classes deriving from it (live objects are
+// TRefCountedObjectThreadSafe<CPresentationCamera>, whose table is a copy).
+// Located by RTTI so a game update does not need an RVA.
+constexpr int kMaxTables = 8;
+VTableHook g_extraHooks[kMaxTables][kProbeCount];
+
+std::vector<void**> FindPresentationCameraTables() {
     const HMODULE game = ::GetModuleHandleW(nullptr);
     std::vector<const char*> names;
     const std::vector<rtti::VTable> tables =
         rtti::FindVTables(game, "CPresentationCamera@@", &names);
+    const void* const* base = nullptr;
     for (size_t i = 0; i < tables.size(); ++i) {
         if (tables[i].objectOffset == 0 &&
             std::strcmp(names[i], ".?AVCPresentationCamera@@") == 0) {
+            base = tables[i].table;
             GVR_INFO("camera probe: CPresentationCamera vtable +0x%X", tables[i].tableRva);
-            return const_cast<void**>(tables[i].table);
         }
     }
-    GVR_WARN("camera probe: CPresentationCamera vtable not found");
-    return nullptr;
+    std::vector<void**> result;
+    if (base == nullptr) {
+        GVR_WARN("camera probe: CPresentationCamera vtable not found");
+        return result;
+    }
+    for (size_t i = 0; i < tables.size(); ++i) {
+        const void* const* t = tables[i].table;
+        bool same = true;
+        for (size_t slot : kProbeSlots) {
+            same = same && t[slot] == base[slot];
+        }
+        if (same) {
+            GVR_INFO("camera probe: table %s +0x%X shares the setters", names[i],
+                     tables[i].tableRva);
+            result.push_back(const_cast<void**>(t));
+        }
+    }
+    return result;
 }
 
 void InstallProbe(int level) {
-    void** table = FindPresentationCameraTable();
-    if (table == nullptr) {
+    const std::vector<void**> tables = FindPresentationCameraTables();
+    if (tables.empty()) {
         return;
     }
-    g_applySlot = level >= 40 ? level : 0;
+    g_applySlot.store(level >= 40 ? level : 0);
     int hooked = 0;
-    for (size_t i = 0; i < kProbeCount; ++i) {
-        hooked += g_hooks[i].InstallInTable(table, kProbeSlots[i], kDetours[i]) ? 1 : 0;
+    for (size_t t = 0; t < tables.size(); ++t) {
+        for (size_t i = 0; i < kProbeCount; ++i) {
+            // The first table's originals serve every table: the slots hold
+            // the same functions (checked above).
+            VTableHook& hook = t == 0 ? g_hooks[i] : g_extraHooks[(t - 1) % kMaxTables][i];
+            if (t > kMaxTables) {
+                break;
+            }
+            hooked += hook.InstallInTable(tables[t], kProbeSlots[i], kDetours[i]) ? 1 : 0;
+        }
     }
-    GVR_INFO("camera probe: %d of %zu setter slots hooked; test pose goes to %s", hooked,
-             kProbeCount, g_applySlot ? "the slot below" : "no slot (log only)");
-    if (g_applySlot) {
+    GVR_INFO("camera probe: %d setter slots hooked in %zu tables; test pose goes to %s", hooked,
+             tables.size(), g_applySlot.load() ? "the slot below" : "no slot (log only)");
+    if (g_applySlot.load()) {
         GVR_INFO("camera probe: applying developer test keys to slot %d (enable Developer "
                  "keys in the Debug tab)",
-                 g_applySlot);
+                 g_applySlot.load());
     }
 }
 
@@ -306,8 +614,11 @@ void LogCameraTables() {
 DWORD WINAPI CensusThread(LPVOID parameter) {
     // Off the start-up path: the scans read tens of megabytes of .rdata.
     const int level = static_cast<int>(reinterpret_cast<intptr_t>(parameter));
+    InstallProbe(level);
+    g_active.store(g_hooks[0].installed() && g_seamEnabled);
+    GVR_INFO("camera: seam %s", g_active.load() ? "installed (CPresentationCamera slot 40)"
+                                                 : "NOT installed -- virtual screen only");
     if (level > 0) {
-        InstallProbe(level);
         LogCameraTables();
     }
     return 0;
@@ -316,24 +627,59 @@ DWORD WINAPI CensusThread(LPVOID parameter) {
 }  // namespace
 
 bool InstallCameraHook() {
-    const int level = vr12::GetSettings().cameraProbe.load();
-    if (level > 0) {
-        if (HANDLE thread = ::CreateThread(nullptr, 0, &CensusThread,
-                                           reinterpret_cast<LPVOID>(static_cast<intptr_t>(level)),
-                                           0, nullptr)) {
-            ::CloseHandle(thread);
-        }
+    const vr12::Settings& settings = vr12::GetSettings();
+    const int level = settings.cameraProbe.load();
+    g_probeLevel = level;
+    g_seamEnabled = settings.cameraSeam.load();
+    if (!g_seamEnabled && level == 0) {
+        GVR_WARN("camera: camera_seam = 0 -- virtual screen only");
+        return false;
     }
-    GVR_WARN("camera: no proven Forza Motorsport camera seam yet -- the headset shows the game "
-             "on a virtual screen (no head-tracked cockpit). camera_probe=%d. See "
-             "docs/STATUS.md.",
-             level);
-    return false;
+    if (HANDLE thread = ::CreateThread(nullptr, 0, &CensusThread,
+                                       reinterpret_cast<LPVOID>(static_cast<intptr_t>(level)), 0,
+                                       nullptr)) {
+        ::CloseHandle(thread);
+    }
+    return true;
+}
+
+namespace {
+bool GameIsForeground() {
+    DWORD pid = 0;
+    ::GetWindowThreadProcessId(::GetForegroundWindow(), &pid);
+    return pid == ::GetCurrentProcessId();
+}
+}  // namespace
+
+void Tick() {
+    if (!g_active.load()) {
+        return;
+    }
+    const ULONGLONG seen = g_mainSeen.load();
+    const bool immersive = seen != 0 && ::GetTickCount64() - seen <= kImmersiveTimeoutMs;
+    if (immersive != g_immersive.exchange(immersive)) {
+        GVR_INFO("camera: %s", immersive ? "main 3D view live -> immersive (head tracked)"
+                                         : "no main 3D view -> virtual screen");
+        const unsigned rejected = g_mainRejected.exchange(0);
+        if (!immersive) {
+            GVR_INFO("camera: last main view %p seen %llu ms ago; %u later calls failed the test "
+                     "(last aspect %.3f, fov %.1f); game window %s",
+                     g_mainView.load(), ::GetTickCount64() - seen, rejected,
+                     g_rejectedAspect.load(), g_rejectedFov.load(),
+                     GameIsForeground() ? "in front" : "NOT in front");
+        }
+        xr12::SetImmersive(immersive);
+    }
 }
 
 void RemoveCameraHook() {
     for (VTableHook& hook : g_hooks) {
         hook.Remove();
+    }
+    for (auto& row : g_extraHooks) {
+        for (VTableHook& hook : row) {
+            hook.Remove();
+        }
     }
     g_active.store(false);
 }

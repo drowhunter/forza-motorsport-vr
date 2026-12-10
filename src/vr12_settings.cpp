@@ -127,6 +127,21 @@ void LoadSettings() {
         if (std::strcmp(key, "dev_keys") == 0) {
             s.devKeys.store(value != 0.0f);
         }
+        if (std::strcmp(key, "dlss_guides") == 0) {
+            s.dlssGuides.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "input_hook") == 0) {
+            s.inputHook.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "start_xr") == 0) {
+            s.startXr.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "frame_diagnostics") == 0) {
+            s.frameDiagnostics.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "camera_seam") == 0) {
+            s.cameraSeam.store(value != 0.0f);
+        }
         if (std::strcmp(key, "camera_probe") == 0) {
             s.cameraProbe.store(std::clamp(static_cast<int>(value), 0, 45));
         }

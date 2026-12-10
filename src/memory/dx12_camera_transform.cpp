@@ -283,8 +283,8 @@ void PollCameraTransformTestKey() {
                           (down(kLookUpKey) ? 4u : 0u) | (down(kWideFovKey) ? 8u : 0u);
     const unsigned was = g_testKeys.exchange(keys, std::memory_order_relaxed);
     if (keys != was) {
-        GVR_INFO("camera test input: lean right %s (F6), look left %s (F7), look up %s (F8), "
-                 "90-degree fov %s (F9)",
+        GVR_INFO("camera test input: lean right %s (F1), look left %s (F2), look up %s (F3), "
+                 "90-degree fov %s (F4)",
                  (keys & 1u) ? "ON" : "off", (keys & 2u) ? "ON" : "off", (keys & 4u) ? "ON" : "off",
                  (keys & 8u) ? "ON" : "off");
     }

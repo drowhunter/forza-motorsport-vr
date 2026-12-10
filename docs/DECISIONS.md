@@ -20,3 +20,13 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
    only passes a modified copy.
 6. **Virtual screen until a seam is proven.** Without a camera hook the mod
    shows the game on a flat panel in the headset, with the overlay working.
+7. **The camera seam is CPresentationCamera slot 40** (world-to-view
+   matrix), hooked in every table that holds the same function, located by
+   RTTI. The pose is composed as V' = V * H^-1 with H the eye pose mirrored
+   in Z into the game's left-handed frame. Slot 44 rejected: no visible
+   effect.
+8. **No inline code patches.** The XInput patch ended the game within
+   seconds; `input_hook` defaults to off. Input blocking while the menu is
+   open needs another way (rejected for now: patching XInput).
+9. **Main view by the camera's own aspect / FOV fields**, not by object
+   identity: objects are reused between menu and race.

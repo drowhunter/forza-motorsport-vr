@@ -18,7 +18,7 @@ Measured facts only, each with how it was verified. [S] = without headset.
   attempt's proxy). [from earlier attempt's logs, not re-measured]
 - Cheat Engine and RenderDoc each made the game exit. [earlier attempt]
 
-## Camera (static, unproven at run time)
+## Camera (static census)
 
 RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
 
@@ -55,3 +55,50 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
 - Matrix convention (row / column vectors, handedness, units) unknown.
 - The earlier attempt saw cockpit look work natively for the front ±90°, then
   switch to a camera without the cockpit.
+
+## Camera seam (proven at run time, 2026-12-10)
+
+- Live camera objects use the table of
+  `TRefCountedObjectThreadSafe<CPresentationCamera>` (+0x45CD808), not the
+  base class's (+0x469DEE8): hooking only the base table caught no calls.
+  Both tables hold the same functions in slots 40-44. [S] probe log
+- Slot 40 receives a **world-to-view matrix**, slot 44 the camera-to-world
+  matrix (its inverse), slot 42 the projection. Row vectors, translation in
+  row 3, metres. [S] logged matrices are exact inverses
+- **Slot 40 is the seam.** Composing a test pose into the matrix passed to
+  slot 40 moved the picture (screenshot difference 40.6 against 0.5 noise,
+  back to 1.5 on release); slot 44 did nothing (1.0). [S] screenshot diff
+- The view frame is **left-handed, camera looking down +Z**. A right-handed
+  yaw / pitch applied unchanged came out mirrored (look-left turned right,
+  look-up looked down) while +X lean was right. Mirroring the OpenXR pose in
+  Z (q -> (-x, -y, z, w), p -> (x, y, -z)) gives the right directions for
+  F1/F2/F3 and for the xrsim head (yaw 30, pitch 20, lean 0.15 m). [S]
+- The main view is told apart by fields of the camera object: `+0x174` aspect
+  ratio, `+0x178` vertical FOV in degrees; near / far at `+0x130` / `+0x134`
+  (0.1 / 65504, reverse-Z projection at `+0x60`). Cockpit main view 1.778 /
+  72; rear-view mirror 3.0 / 15; reflection cube faces 1.0 / 90; shadow views
+  orthographic. [S] object dumps (Delete key)
+- The **same object** is the main view in the menus and in the race (garage
+  camera 1.778 / 53). Owner at `+0x008` is the one `CPresentation`; `+0x2F0`
+  points at a `CarPresentation` in both. No race / menu flag found yet. [S]
+- Writing `+0x178` does not change the picture: the projection is built
+  elsewhere (not through slots 42/43 for the main view). [S]
+- The main view's slot 40 runs once per frame (60/s at 60 fps). [S]
+- Cockpit look of the game itself is not used.
+
+## Tamper checks
+
+- An inline patch at the start of `xinput1_4!XInputGetState` (the overlay's
+  input blocking, from GridLegendsVR) makes the game exit silently about 8 s
+  after its swapchain is created: no dump, no event-log entry, no DLL detach
+  (so TerminateProcess or fail-fast). Without that one patch, the vtable
+  patches (DXGI, D3D12 command lists, CPresentationCamera) and the IAT
+  redirect of `GetProcAddress` run for many minutes. [S] bisection with
+  `input_hook`, `start_xr`, `frame_diagnostics`, `dlss_guides`
+- Without the mod the game reaches the title screen and stays. [S]
+
+## Automation
+
+- Menus take the keyboard with scan codes; the race takes the virtual pad
+  once it has been used (keyboard then ignored). Route: `tools/automation`.
+- Windows Firewall asks about the game on first launch; leave it to the user.
