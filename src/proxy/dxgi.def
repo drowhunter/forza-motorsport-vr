@@ -1,0 +1,33 @@
+; Export table for the proxy dxgi.dll.
+;
+; Names and ordinals match this machine's System32\dxgi.dll exactly (dumped
+; with pefile, 2026-12-10). Forza Motorsport imports CreateDXGIFactory1 and
+; CreateDXGIFactory2 by name; other modules in the process (d3d12.dll,
+; Streamline, OpenXR runtimes) may import anything below, so all twenty are
+; present. The factory entry points and the two documented helpers are typed
+; forwarders in proxy.cpp; the rest are signature-agnostic thunks in
+; proxy_forward.asm.
+
+LIBRARY dxgi
+
+EXPORTS
+    ApplyCompatResolutionQuirking       @1
+    CompatString                        @2
+    CompatValue                         @3
+    DXGIDumpJournal                     @4
+    PIXBeginCapture                     @5
+    PIXEndCapture                       @6
+    PIXGetCaptureState                  @7
+    SetAppCompatStringPointer           @8
+    UpdateHMDEmulationStatus            @9
+    CreateDXGIFactory                   @10
+    CreateDXGIFactory1                  @11
+    CreateDXGIFactory2                  @12
+    DXGID3D10CreateDevice               @13
+    DXGID3D10CreateLayeredDevice        @14
+    DXGID3D10GetLayeredDeviceSize       @15
+    DXGID3D10RegisterLayers             @16
+    DXGIDeclareAdapterRemovalSupport    @17
+    DXGIDisableVBlankVirtualization     @18
+    DXGIGetDebugInterface1              @19
+    DXGIReportAdapterConfiguration      @20

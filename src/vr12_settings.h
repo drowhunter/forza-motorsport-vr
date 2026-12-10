@@ -1,0 +1,104 @@
+#pragma once
+
+#include <atomic>
+
+namespace fmvr::vr12 {
+
+// User-adjustable settings for the GRID Legends (D3D12) build. Edited live
+// from the in-game overlay (ui/overlay12.h) and read from the render and
+// present threads, hence the atomics. Stored in forzavr.ini next to the DLL.
+struct Settings {
+    // Game units per real metre. Scales head movement and eye separation:
+    // above 1 the world looks smaller, below 1 larger.
+    std::atomic<float> unitsPerMetre{1.0f};
+    // Multiplies the field of view rendered and shown on track. 1 covers the
+    // headset exactly; below 1 trades black edges for sharper pixels.
+    std::atomic<float> fovScale{1.0f};
+    // Where the driver's head belongs, relative to the game's own cockpit
+    // camera: metres right / up / back. Set from the overlay's "Set centre".
+    std::atomic<float> seatX{0.0f};
+    std::atomic<float> seatY{0.0f};
+    std::atomic<float> seatZ{0.0f};
+    // Recentre automatically on the first tracked pose after the game starts.
+    // Off: restore the previously saved recenter origin.
+    std::atomic<bool> recentreOnStart{true};
+    // What surrounds the menu / virtual screen in the headset, as 0xRRGGBB.
+    // Black by default. Virtual Desktop can turn a chosen colour into
+    // passthrough, for a mixed-reality look.
+    std::atomic<unsigned> backgroundColour{0x000000};
+    // Whether that colour is used at all. Off: the background is black and
+    // the chosen colour is kept for later.
+    std::atomic<bool> mixedReality{false};
+    // The menu screen.
+    std::atomic<float> screenDistance{2.2f};  // metres ahead of the recentre origin
+    std::atomic<float> screenWidth{3.0f};     // metres
+    std::atomic<bool> showStats{false};
+    // Show the 3D view in the desktop window while on track (default on). Off: with the HUD
+    // lifted out, the desktop window shows only the HUD on black.
+    std::atomic<bool> mirrorDesktop{true};
+    // Keep the game running (not paused, not minimised) when its window loses
+    // focus. Takes effect at the next start.
+    std::atomic<bool> runUnfocused{true};
+    // Side of the desktop window's client area, in pixels, when a square
+    // render resolution is set (the render itself is unaffected); 0 leaves the
+    // window to the game.
+    std::atomic<int> windowSize{1280};
+    // Hotkeys, as Windows virtual-key codes; 0 = not bound. Rebound from the
+    // overlay's Hotkeys tab.
+    std::atomic<int> keyMenu{0x79};         // F10
+    std::atomic<int> keyRecentre{0x74};     // F5
+    std::atomic<int> keySetCentre{0x75};    // F6 (home position)
+    std::atomic<int> keyResetCentre{0x76};  // F7
+    std::atomic<int> keyToggleHud{0x77};    // F8
+    std::atomic<int> keyPicture{0x78};      // F9: "Save a picture of the 3D view"
+    // Pressing both thumbsticks in also opens the menu.
+    std::atomic<bool> padOpensMenu{true};
+    // The left thumbstick pressed in and let go recentres; held in for one
+    // seconds it is Set centre, and letting go then recentres.
+    std::atomic<bool> padHoldCentres{true};
+    // The right thumbstick held in on its own for a second shows or hides the
+    // race HUD.
+    std::atomic<bool> padHoldTogglesHud{false};
+    // While the menu is open, keep controller, keyboard and mouse input from
+    // reaching the game.
+    std::atomic<bool> blockInput{true};
+    // Developer keys (F1-F4 test poses, F11 frame survey). Off by default so
+    // they cannot clash with anything.
+    std::atomic<bool> devKeys{false};
+    // Camera seam probe (hooks/forza_camera_hook.cpp), read at start-up only.
+    // 0: off. 1: hook the CPresentationCamera matrix setters and log what
+    // they receive. 40-45: also apply the held developer test pose to the
+    // matrix passed to that vtable slot, to prove the seam by its effect.
+    std::atomic<int> cameraProbe{0};
+    // Multiplies the overlay's size (which already follows the resolution).
+    std::atomic<float> menuScale{1.0f};
+    // Side of the square render resolution written into the game's config for
+    // the next start, in pixels; 0 leaves the game's own setting alone. The
+    // default suits a headset far better than any monitor resolution: the
+    // picture is spread over a roughly square field of view.
+    std::atomic<int> renderSize{0};
+    // 0: alternate-eye stereo. 1: one centre view per frame shown to both eyes.
+    std::atomic<int> renderMode{0};
+    // Experimental OptiScaler/PureDark AFW, GRID Legends only. Opt-in.
+    std::atomic<bool> afwEnabled{false};
+    // What the AFW plugin makes the other eye from. 1: this frame's rendered
+    // eye only (cross-eye warp). 2: that eye's own previous frame only.
+    // 3: both (the plugin's default).
+    std::atomic<int> afwMode{3};
+
+    // The game's HUD on track. 0: left where the game draws it, in the corners
+    // of the view. 1: lifted out of the picture and shown on a panel fixed in
+    // the cockpit. 2: hidden.
+    std::atomic<int> hudMode{1};
+    // The mode (0 or 1) the show / hide key goes back to from hidden.
+    std::atomic<int> hudShownMode{1};
+    std::atomic<float> hudDistance{1.0f};  // metres ahead of the recentre origin
+    std::atomic<float> hudWidth{1.3f};     // metres
+    std::atomic<float> hudHeight{-0.1f};   // metres above the recentre origin
+};
+
+Settings& GetSettings();
+void LoadSettings();
+bool SaveSettings();
+
+}  // namespace fmvr::vr12

@@ -1,0 +1,1535 @@
+#include "ui/overlay12.h"
+#include "ui/desktop_window_size.h"
+#include "ui/center_gesture.h"
+#include "ui/menu_toggle_gesture.h"
+
+#include <windows.h>
+
+#include <d3d12.h>
+#include <dxgi1_4.h>
+#include <xinput.h>
+
+#include <cmath>
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "imgui.h"
+#include "imgui_impl_dx12.h"
+#include "imgui_impl_win32.h"
+#include "imgui_internal.h"  // ImGui::FocusItem
+
+#include "hooks/dx12_hud_survey.h"
+#include "hooks/dx12_shader_hunter.h"
+#include "common/input_block.h"
+#include "integrations/upscaler_guides.h"
+#include "openxr/xr_head_tracker.h"
+#include "openxr/afw_plugin.h"
+#include "common/ui/restart_dialog.h"
+#include "common/util/log.h"
+#include "vr12_game.h"
+#include "vr12_game_config.h"
+#include "vr12_settings.h"
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam,
+                                                             LPARAM lParam);
+
+namespace fmvr::ui12 {
+namespace {
+
+constexpr UINT kSrvCount = 64;
+
+enum class State { Uninitialised, Ready, Failed };
+State g_state = State::Uninitialised;
+bool g_visible = false;
+bool g_drawnThisFrame = false;
+
+ID3D12Device* g_device = nullptr;
+ID3D12DescriptorHeap* g_srvHeap = nullptr;
+ID3D12DescriptorHeap* g_rtvHeap = nullptr;
+ID3D12CommandAllocator* g_allocator = nullptr;
+ID3D12GraphicsCommandList* g_list = nullptr;
+ID3D12Fence* g_fence = nullptr;
+HANDLE g_fenceEvent = nullptr;
+UINT64 g_fenceValue = 0;
+DXGI_FORMAT g_format = DXGI_FORMAT_UNKNOWN;
+
+HWND g_window = nullptr;
+WNDPROC g_originalWndProc = nullptr;
+
+// ImGui's DX12 backend asks the application for SRV descriptors; hand them
+// out of one small heap.
+UINT g_srvIncrement = 0;
+std::vector<UINT> g_freeSrvSlots;
+
+void AllocSrv(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE* cpu,
+              D3D12_GPU_DESCRIPTOR_HANDLE* gpu) {
+    const UINT slot = g_freeSrvSlots.empty() ? 0 : g_freeSrvSlots.back();
+    if (!g_freeSrvSlots.empty()) {
+        g_freeSrvSlots.pop_back();
+    }
+    cpu->ptr = g_srvHeap->GetCPUDescriptorHandleForHeapStart().ptr + slot * g_srvIncrement;
+    gpu->ptr = g_srvHeap->GetGPUDescriptorHandleForHeapStart().ptr + slot * g_srvIncrement;
+}
+
+void FreeSrv(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE) {
+    g_freeSrvSlots.push_back(static_cast<UINT>(
+        (cpu.ptr - g_srvHeap->GetCPUDescriptorHandleForHeapStart().ptr) / g_srvIncrement));
+}
+
+// The backbuffer can be larger than the window showing it (a square render
+// resolution taller than the monitor, say). ImGui lays out in backbuffer
+// pixels, so mouse positions, which arrive in window pixels, are rescaled.
+UINT g_backbufferWidth = 0;
+UINT g_backbufferHeight = 0;
+
+bool g_guideOpen = false;  // the Set centre prompt is showing
+bool g_blockingInput = false;  // the game is not being given input right now
+bool g_runUnfocused = false;
+bool g_windowShrunk = false;
+
+LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (g_visible || g_guideOpen) {
+        LPARAM forImGui = lParam;
+        RECT client{};
+        if (message == WM_MOUSEMOVE && g_backbufferWidth != 0 && ::GetClientRect(window, &client) &&
+            client.right > 0 && client.bottom > 0) {
+            const int x = static_cast<short>(LOWORD(lParam)) * static_cast<int>(g_backbufferWidth) /
+                          client.right;
+            const int y = static_cast<short>(HIWORD(lParam)) * static_cast<int>(g_backbufferHeight) /
+                          client.bottom;
+            forImGui = MAKELPARAM(x, y);
+        }
+        ImGui_ImplWin32_WndProcHandler(window, message, wParam, forImGui);
+    }
+
+    // Messages the game must not see are finished off by the system's default
+    // handling instead of being passed on.
+    bool hide = false;
+    if (g_blockingInput) {
+        // Keyboard and mouse, including the raw input the game registers for.
+        hide |= message == WM_INPUT;
+        hide |= message >= WM_KEYFIRST && message <= WM_KEYLAST;
+        hide |= message >= WM_MOUSEFIRST && message <= WM_MOUSELAST;
+    }
+    if (g_runUnfocused) {
+        // The game pauses, and minimises itself, when told it has lost the
+        // foreground. In a headset the desktop focus is irrelevant.
+        hide |= message == WM_ACTIVATEAPP && wParam == FALSE;
+        hide |= message == WM_ACTIVATE && LOWORD(wParam) == WA_INACTIVE;
+        hide |= message == WM_KILLFOCUS;
+    }
+    if (g_windowShrunk) {
+        // The desktop window has been made smaller than the render; the game
+        // would answer a size change by resizing its render to match.
+        // Both ends of a drag are hidden, never just one: round 31 hid only
+        // WM_EXITSIZEMOVE, so after the window was dragged the game believed
+        // the drag was still going on and stopped drawing (the overlay then
+        // smeared over stale frames).
+        hide |= message == WM_SIZE || message == WM_SIZING || message == WM_WINDOWPOSCHANGED ||
+                message == WM_ENTERSIZEMOVE || message == WM_EXITSIZEMOVE;
+    }
+    if (hide) {
+        return ::DefWindowProcW(window, message, wParam, lParam);
+    }
+    return ::CallWindowProcW(g_originalWndProc, window, message, wParam, lParam);
+}
+
+// With a large square render resolution the game makes its window as big as
+// the render, i.e. bigger than the monitor. The swapchain does not need the
+// window to match (DXGI scales on present), so the window is shrunk and the
+// game is kept from noticing.
+void ShrinkWindow(const DXGI_SWAP_CHAIN_DESC& desc) {
+    const vr12::Settings& settings = vr12::GetSettings();
+    const int side = settings.windowSize.load();
+    const bool grid2019 = vr12::CurrentGame().steamAppId == 703860;
+    if (side <= 0 || settings.renderSize.load() == 0 || desc.BufferDesc.Width == 0 ||
+        desc.BufferDesc.Height == 0 ||
+        (!grid2019 && desc.BufferDesc.Width <= static_cast<UINT>(side))) {
+        return;
+    }
+    RECT rect{0, 0, side,
+              static_cast<LONG>(static_cast<long long>(side) * desc.BufferDesc.Height /
+                                desc.BufferDesc.Width)};
+    const DWORD style = static_cast<DWORD>(::GetWindowLongPtrW(g_window, GWL_STYLE));
+    const DWORD exStyle = static_cast<DWORD>(::GetWindowLongPtrW(g_window, GWL_EXSTYLE));
+    int x = 40;
+    int y = 40;
+    if (grid2019) {
+        if (::IsIconic(g_window)) return;
+        MONITORINFO monitor{sizeof(MONITORINFO)};
+        if (!::GetMonitorInfoW(::MonitorFromWindow(g_window, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            GVR_WARN("overlay: could not read the desktop work area (error %lu)", ::GetLastError());
+            return;
+        }
+        RECT border{};
+        if (!::AdjustWindowRectEx(&border, style, FALSE, exStyle)) {
+            GVR_WARN("overlay: could not calculate desktop window borders (error %lu)",
+                     ::GetLastError());
+            return;
+        }
+        const auto size = FitDesktopWindow(
+            desc.BufferDesc.Width, desc.BufferDesc.Height, side,
+            monitor.rcWork.right - monitor.rcWork.left - (border.right - border.left) - 80,
+            monitor.rcWork.bottom - monitor.rcWork.top - (border.bottom - border.top) - 80);
+        if (size.width == 0 || size.height == 0) return;
+        RECT client{};
+        if (!::GetClientRect(g_window, &client)) {
+            GVR_WARN("overlay: could not read desktop client size (error %lu)", ::GetLastError());
+            return;
+        }
+        if (client.right == size.width && client.bottom == size.height) {
+            return;
+        }
+        rect = {0, 0, size.width, size.height};
+        x = monitor.rcWork.left + 40;
+        y = monitor.rcWork.top + 40;
+    }
+    if (!::AdjustWindowRectEx(&rect, style, FALSE, exStyle)) {
+        GVR_WARN("overlay: could not calculate desktop window size (error %lu)", ::GetLastError());
+        return;
+    }
+    const bool wasShrunk = g_windowShrunk;
+    g_windowShrunk = true;  // before the resize, so its own messages are hidden too
+    if (!::SetWindowPos(g_window, nullptr, x, y, rect.right - rect.left, rect.bottom - rect.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE)) {
+        GVR_WARN("overlay: could not shrink desktop window (error %lu)", ::GetLastError());
+        g_windowShrunk = wasShrunk;
+        return;
+    }
+    GVR_INFO("overlay: desktop window resized (render stays %ux%u)",
+             desc.BufferDesc.Width, desc.BufferDesc.Height);
+}
+
+bool Initialise(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
+    DXGI_SWAP_CHAIN_DESC desc{};
+    if (FAILED(swapChain->GetDesc(&desc)) || FAILED(queue->GetDevice(IID_PPV_ARGS(&g_device)))) {
+        return false;
+    }
+    g_window = desc.OutputWindow;
+    g_format = desc.BufferDesc.Format;
+
+    D3D12_DESCRIPTOR_HEAP_DESC srvDesc{};
+    srvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    srvDesc.NumDescriptors = kSrvCount;
+    srvDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    D3D12_DESCRIPTOR_HEAP_DESC rtvDesc{};
+    rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    rtvDesc.NumDescriptors = 1;
+    if (FAILED(g_device->CreateDescriptorHeap(&srvDesc, IID_PPV_ARGS(&g_srvHeap))) ||
+        FAILED(g_device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&g_rtvHeap))) ||
+        FAILED(g_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                IID_PPV_ARGS(&g_allocator))) ||
+        FAILED(g_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, g_allocator, nullptr,
+                                           IID_PPV_ARGS(&g_list))) ||
+        FAILED(g_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g_fence)))) {
+        return false;
+    }
+    g_list->Close();
+    g_fenceEvent = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_srvIncrement =
+        g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    for (UINT slot = kSrvCount; slot-- > 0;) {
+        g_freeSrvSlots.push_back(slot);
+    }
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    ImGui::StyleColorsDark();
+
+    if (!ImGui_ImplWin32_Init(g_window)) {
+        return false;
+    }
+    ImGui_ImplDX12_InitInfo info;
+    info.Device = g_device;
+    info.CommandQueue = queue;
+    info.NumFramesInFlight = 2;
+    info.RTVFormat = g_format;
+    info.SrvDescriptorHeap = g_srvHeap;
+    info.SrvDescriptorAllocFn = &AllocSrv;
+    info.SrvDescriptorFreeFn = &FreeSrv;
+    if (!ImGui_ImplDX12_Init(&info)) {
+        return false;
+    }
+
+    vr12::LoadSettings();
+    g_runUnfocused = vr12::GetSettings().runUnfocused.load();
+    g_originalWndProc = reinterpret_cast<WNDPROC>(
+        ::SetWindowLongPtrW(g_window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&WndProc)));
+    ShrinkWindow(desc);
+    hooks12::InstallInputBlock();
+    GVR_INFO("overlay ready (menu key code %d)", vr12::GetSettings().keyMenu.load());
+    return true;
+}
+
+// Sizes the overlay for the resolution. In the headset the backbuffer is
+// spread over the whole field of view, so the overlay has to take the same
+// share of the picture whatever the pixel count: a 1280x720 layout scaled to
+// fit, times the user's own factor. Call between frames.
+float g_appliedScale = 0.0f;
+
+float ApplyScale(float width, float height) {
+    const float fit = (width / 1280.0f < height / 720.0f) ? width / 1280.0f : height / 720.0f;
+    const float scale = fit * vr12::GetSettings().menuScale.load();
+    if (scale != g_appliedScale) {
+        ImGuiStyle style;
+        ImGui::StyleColorsDark(&style);
+        style.ScaleAllSizes(scale);
+        style.FontScaleMain = scale;
+        ImGui::GetStyle() = style;
+        g_appliedScale = scale;
+    }
+    return scale;
+}
+
+// --- Hotkeys ----------------------------------------------------------
+// Six actions, each bound to one key the user can change (Hotkeys tab).
+
+enum HotkeyId {
+    kKeyMenu,
+    kKeyRecentre,
+    kKeySetCentre,
+    kKeyResetCentre,
+    kKeyToggleHud,
+    kKeyPicture,
+    kHotkeyCount
+};
+
+struct Hotkey {
+    const char* action;
+    std::atomic<int>* key;
+    int defaultKey;
+    bool down;
+};
+
+Hotkey* Hotkeys() {
+    vr12::Settings& s = vr12::GetSettings();
+    static Hotkey keys[kHotkeyCount] = {
+        {"Open / close this menu", &s.keyMenu, VK_F10, false},
+        {"Recenter", &s.keyRecentre, VK_F5, false},
+        {"Home position", &s.keySetCentre, VK_F6, false},
+        {"Reset center", &s.keyResetCentre, VK_F7, false},
+        {"Show / hide the race HUD", &s.keyToggleHud, VK_F8, false},
+        {"Save a picture of the 3D view", &s.keyPicture, VK_F9, false},
+    };
+    return keys;
+}
+
+// Index of the hotkey waiting for a key press on the Hotkeys tab, or -1.
+int g_rebinding = -1;
+
+bool KeyIsDown(int vk) {
+    return vk != 0 && (::GetAsyncKeyState(vk) & 0x8000) != 0;
+}
+
+int EffectiveMenuKey() {
+    return Hotkeys()[kKeyMenu].key->load();
+}
+
+// True once per press. Nothing fires while a key is being rebound.
+bool HotkeyPressed(HotkeyId id) {
+    Hotkey& hotkey = Hotkeys()[id];
+    const int configured = hotkey.key->load();
+    const bool down = KeyIsDown(id == kKeyMenu ? EffectiveMenuKey() : configured);
+    const bool pressed = down && !hotkey.down && g_rebinding < 0;
+    hotkey.down = down;
+    return pressed;
+}
+
+// "Home", "Page Down", "F5"... as Windows names the key; "none" if unbound.
+std::string KeyName(int vk) {
+    if (vk == 0) {
+        return "none";
+    }
+    UINT scan = ::MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC);
+    // The navigation cluster shares scan codes with the numeric keypad and
+    // is told apart by the "extended" bit.
+    switch (vk) {
+        case VK_INSERT: case VK_DELETE: case VK_HOME: case VK_END: case VK_PRIOR: case VK_NEXT:
+        case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_DIVIDE: case VK_NUMLOCK:
+        case VK_RCONTROL: case VK_RMENU:
+            scan |= 0x100;
+            break;
+        default:
+            break;
+    }
+    char name[64] = {};
+    if (scan != 0 && ::GetKeyNameTextA(static_cast<LONG>(scan << 16), name, sizeof(name)) > 0) {
+        return name;
+    }
+    std::snprintf(name, sizeof(name), "Key 0x%02X", vk);
+    return name;
+}
+
+std::string HotkeyName(HotkeyId id) {
+    const int key = Hotkeys()[id].key->load();
+    return KeyName(id == kKeyMenu ? EffectiveMenuKey() : key);
+}
+
+// A button label carrying its shortcut, e.g. "Recentre (Home)". The part
+// after ### keeps the widget's identity when the key changes.
+std::string Labelled(const char* text, HotkeyId id, const char* widgetId) {
+    const int vk = Hotkeys()[id].key->load();
+    std::string label = text;
+    if (vk != 0) {
+        label += " (" + KeyName(vk) + ")";
+    }
+    return label + "###" + widgetId;
+}
+
+// The menu's Set center button starts a two-step guided action:
+//   1. first press of Set centre: a prompt asks the user to put their head
+//      where they want it and press again;
+//   2. second press: the head's position becomes the driving position, and a
+//      prompt asks them to sit back and press Recentre;
+//   3. Recentre finishes it.
+// On a controller it is one hold of the left thumbstick instead (see
+// PollLeftStick): the hold sets the position and HoldSitBack asks the user to
+// sit back before letting go, which recentres.
+enum class CentreGuide { Idle, PlaceHead, SitBack, HoldSitBack };
+CentreGuide g_centreGuide = CentreGuide::Idle;
+int g_centerHoldSource = -1;  // 0 keyboard, 1-4 controller; -1 no held prompt.
+bool g_centerError = false;
+bool g_guideCaptured = false;
+
+bool CaptureCenter() {
+    g_centerError = !xr12::SetSeatFromHead();
+    if (!g_centerError) {
+        g_centerError = !vr12::SaveSettings();
+    }
+    return !g_centerError;
+}
+
+void OnSetCentrePressed() {
+    if (g_centreGuide == CentreGuide::PlaceHead) {
+        if (!g_guideCaptured) {
+            g_guideCaptured = xr12::SetSeatFromHead();
+        }
+        g_centerError = !g_guideCaptured || !vr12::SaveSettings();
+        if (!g_centerError) {
+            g_centreGuide = CentreGuide::SitBack;
+        }
+    } else {
+        g_centerError = false;
+        g_guideCaptured = false;
+        g_centreGuide = CentreGuide::PlaceHead;
+    }
+}
+
+void OnRecentrePressed() {
+    xr12::RecenterHead();
+    g_centreGuide = CentreGuide::Idle;
+    g_centerHoldSource = -1;
+}
+
+void OnResetCentrePressed() {
+    vr12::Settings& settings = vr12::GetSettings();
+    settings.seatX.store(0.0f);
+    settings.seatY.store(0.0f);
+    settings.seatZ.store(0.0f);
+    vr12::SaveSettings();
+    g_centreGuide = CentreGuide::Idle;
+    g_centerHoldSource = -1;
+}
+
+// Hides the race HUD, or puts it back the way it was shown before. The pause
+// menu and other full-screen game UI are shown whatever the HUD mode.
+void OnToggleHudPressed() {
+    vr12::Settings& settings = vr12::GetSettings();
+    const int mode = settings.hudMode.load();
+    if (mode == 2) {
+        settings.hudMode.store(settings.hudShownMode.load());
+    } else {
+        settings.hudShownMode.store(mode);
+        settings.hudMode.store(2);
+    }
+    vr12::SaveSettings();
+}
+
+void DrawCentreGuide(const ImVec2& display) {
+    // A little above the middle of the view (a quarter of the way to the top):
+    // in the line of sight, but not on top of where the user is looking.
+    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f), ImGuiCond_Always,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowBgAlpha(0.9f);
+    // The thumbstick-hold step is only a message: the user is holding a stick,
+    // not navigating, so it takes no focus or input.
+    const bool holdStep = g_centreGuide == CentreGuide::HoldSitBack;
+    if (!holdStep) {
+        ImGui::SetNextWindowFocus();  // it is the only window while it is up
+    }
+    // Twice the menu's size, title and buttons included, so it cannot be
+    // missed that a guided step is waiting.
+    const float kGuideScale = 2.0f;
+    const ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::PushFont(nullptr, style.FontSizeBase * kGuideScale);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x * kGuideScale,
+                                                           style.FramePadding.y * kGuideScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x * kGuideScale,
+                                                            style.WindowPadding.y * kGuideScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x * kGuideScale,
+                                                          style.ItemSpacing.y * kGuideScale));
+    ImGui::Begin("Set center", nullptr,
+                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize |
+                     ImGuiWindowFlags_NoMove |
+                     (holdStep ? ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                                     ImGuiWindowFlags_NoFocusOnAppearing
+                               : 0));
+    if (holdStep) {
+        ImGui::TextUnformatted("Home position is set.");
+        ImGui::TextUnformatted("Now sit back comfortably and release the button.");
+        ImGui::End();
+        ImGui::PopStyleVar(3);
+        ImGui::PopFont();
+        return;
+    }
+    // Each step's own button takes the focus as the step comes up, so a pad
+    // or the keyboard can confirm it straight away. The two buttons are
+    // different widgets, so without this the focus is lost at the second step.
+    // FocusItem, not SetKeyboardFocusHere: the latter also activates the
+    // item, which for a button means pressing it.
+    static CentreGuide focusedStep = CentreGuide::Idle;
+    const bool focusStep = focusedStep != g_centreGuide || ImGui::IsWindowAppearing();
+    focusedStep = g_centreGuide;
+    const auto focusButton = [focusStep] {
+        if (focusStep) {
+            ImGui::FocusItem();
+            ImGui::SetNavCursorVisible(true);
+        }
+    };
+    if (g_centreGuide == CentreGuide::PlaceHead) {
+        ImGui::TextUnformatted("Place your head where you would like it to be,");
+        ImGui::TextUnformatted("then press Set center again.");
+        const bool pressed = ImGui::Button("Set center###guideset");
+        focusButton();
+        if (pressed) {
+            OnSetCentrePressed();
+        }
+    } else {
+        ImGui::TextUnformatted("Now sit back comfortably and press Recenter.");
+        const bool pressed =
+            ImGui::Button(Labelled("Recenter", kKeyRecentre, "guiderecentre").c_str());
+        focusButton();
+        if (pressed) {
+            OnRecentrePressed();
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) {
+        g_centreGuide = CentreGuide::Idle;
+    }
+    if (g_centerError) {
+        ImGui::TextWrapped("Could not capture or save home position. Check tracking and forzavr.log.");
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+    ImGui::PopFont();
+}
+
+bool TogglePressed() {
+    static MenuToggleGesture gesture;
+    bool pressed = HotkeyPressed(kKeyMenu);
+
+    bool sticks = false;
+    const DWORD slots = vr12::GetSettings().padOpensMenu.load() ? XUSER_MAX_COUNT : 0;
+    for (DWORD slot = 0; slot < slots; ++slot) {
+        XINPUT_STATE state{};
+        if (::XInputGetState(slot, &state) == ERROR_SUCCESS) {
+            const WORD both = XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB;
+            sticks |= (state.Gamepad.wButtons & both) == both;
+        }
+    }
+    pressed |= gesture.Update(sticks, false);
+    return pressed;
+}
+
+// The left thumbstick centres the view. Pressed and let go, it recentres. Held
+// in for one second, the head's position becomes the driving position there
+// and then, a prompt asks the user to sit back, and letting go recentres. The
+// right thumbstick going in during the press makes it the menu toggle instead
+// (or whatever else): that press then does nothing here.
+void PollLeftStick(bool allow = true) {
+    static CenterGesture gestures[XUSER_MAX_COUNT];
+    for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
+        XINPUT_STATE state{};
+        const bool connected = ::XInputGetState(slot, &state) == ERROR_SUCCESS;
+        const int source = static_cast<int>(slot) + 1;
+        const bool left = (state.Gamepad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB) != 0;
+        const bool right = (state.Gamepad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB) != 0;
+        const bool enabled = allow && connected && vr12::GetSettings().padHoldCentres.load();
+        if (g_centerHoldSource == source && (!enabled || (left && right))) {
+            g_centerHoldSource = -1;
+            g_centreGuide = CentreGuide::Idle;
+        }
+        const auto events = gestures[slot].Update(source, left, ::GetTickCount64(),
+            enabled && (g_centerHoldSource < 0 || g_centerHoldSource == source), left && right);
+        if (events.capture && CaptureCenter()) {
+            g_centerHoldSource = source;
+            g_centreGuide = CentreGuide::HoldSitBack;
+        } else if (events.capture) {
+            g_visible = true;
+        }
+        if (events.recenter) {
+            OnRecentrePressed();
+        }
+    }
+}
+
+void PollCenterKey(bool allow = true) {
+    static CenterGesture gesture;
+    const int key = vr12::GetSettings().keyRecentre.load();
+    const bool down = KeyIsDown(key);
+    const auto events = gesture.Update(key, down, ::GetTickCount64(),
+        allow && key > 0 && key < 256 && g_rebinding < 0 && g_centerHoldSource <= 0);
+    if (events.capture && CaptureCenter()) {
+        g_centerHoldSource = 0;
+        g_centreGuide = CentreGuide::HoldSitBack;
+    } else if (events.capture) {
+        g_visible = true;
+    }
+    if (events.recenter) OnRecentrePressed();
+}
+
+// The right thumbstick held in on its own for a second shows or hides the race
+// HUD. Fires once per hold; the left thumbstick going in during the press
+// makes it the menu toggle instead, and that press then does nothing here.
+void PollRightStick(bool allow = true) {
+    constexpr ULONGLONG kHoldMs = 1000;
+    static bool wasDown = false;
+    static bool spent = true;  // fired, cancelled, or in before this was switched on
+    static ULONGLONG since = 0;
+
+    if (!allow || !vr12::GetSettings().padHoldTogglesHud.load()) {
+        wasDown = false;
+        spent = true;
+        return;
+    }
+    bool left = false;
+    bool right = false;
+    for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
+        XINPUT_STATE state{};
+        if (::XInputGetState(slot, &state) == ERROR_SUCCESS) {
+            left |= (state.Gamepad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB) != 0;
+            right |= (state.Gamepad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB) != 0;
+        }
+    }
+    const ULONGLONG now = ::GetTickCount64();
+    if (!right) {
+        spent = false;
+    } else if (!wasDown && !spent) {
+        since = now;
+    }
+    if (right && left) {
+        spent = true;
+    }
+    if (right && !spent && now - since >= kHoldMs) {
+        spent = true;
+        OnToggleHudPressed();
+    }
+    wasDown = right;
+}
+
+// A small square button showing a "reload" arrow (three quarters of a circle
+// with an arrowhead), drawn by hand: the built-in font has no such glyph.
+bool ReloadButton(const char* id, float side) {
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const bool pressed = ImGui::Button(id, ImVec2(side, side));
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImU32 colour = ImGui::GetColorU32(ImGuiCol_Text);
+    const ImVec2 centre(origin.x + side * 0.5f, origin.y + side * 0.5f);
+    const float radius = side * 0.27f;
+    const float thickness = side * 0.09f < 1.0f ? 1.0f : side * 0.09f;
+    // Clockwise from the top-right gap round to the top (screen y points down).
+    const float start = -0.35f;
+    const float end = start + 4.6f;
+    draw->PathArcTo(centre, radius, start, end, 24);
+    draw->PathStroke(colour, 0, thickness);
+    // Arrowhead at the start of the arc, pointing back along it.
+    const ImVec2 tip(centre.x + radius * std::cos(start), centre.y + radius * std::sin(start));
+    const float head = side * 0.2f;
+    draw->AddTriangleFilled(ImVec2(tip.x + head * 0.75f, tip.y + head * 0.1f),
+                            ImVec2(tip.x - head * 0.65f, tip.y + head * 0.2f),
+                            ImVec2(tip.x + head * 0.2f, tip.y - head * 0.95f), colour);
+    return pressed;
+}
+
+// A slider with a text box beside it for exact values. When the value is not
+// the default, a small reload button between the two puts it back.
+void SliderWithInput(const char* label, std::atomic<float>& value, float defaultValue,
+                     float minimum, float maximum, const char* format) {
+    float v = value.load();
+    ImGui::PushID(label);
+    ImGui::Dummy(ImVec2(0.0f, ImGui::GetStyle().ItemSpacing.y * 0.6f));  // air above the label
+    ImGui::TextUnformatted(label);
+
+    const float side = ImGui::GetFrameHeight();
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    // The reset button's space is reserved whether or not it is shown, so the
+    // text boxes stay in one column. The text box only has to hold a few digits.
+    const float sliderWidth = ImGui::GetContentRegionAvail().x * 0.86f - side - spacing;
+    ImGui::SetNextItemWidth(sliderWidth);
+    bool changed = ImGui::SliderFloat("##slider", &v, minimum, maximum, format);
+    // The mouse wheel over either control nudges the value: 1% of the range
+    // per notch, 0.1% with Ctrl held. Taking ownership of the wheel keeps it
+    // from scrolling the window instead.
+    const auto wheel = [&] {
+        if (ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY) && ImGui::IsItemHovered()) {
+            const ImGuiIO& io = ImGui::GetIO();
+            if (io.MouseWheel != 0.0f) {
+                v += io.MouseWheel * (maximum - minimum) * (io.KeyCtrl ? 0.001f : 0.01f);
+                changed = true;
+            }
+        }
+    };
+    wheel();
+
+    ImGui::SameLine();
+    const float difference = v > defaultValue ? v - defaultValue : defaultValue - v;
+    if (difference > (maximum - minimum) * 0.0005f) {
+        if (ReloadButton("##reset", side)) {
+            v = defaultValue;
+            changed = true;
+        }
+        if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+            char text[64];
+            char number[24];
+            std::snprintf(number, sizeof(number), format, defaultValue);
+            std::snprintf(text, sizeof(text), "Reset to default (%s)", number);
+            ImGui::SetTooltip("%s", text);
+        }
+    } else {
+        ImGui::Dummy(ImVec2(side, side));
+    }
+
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1.0f);
+    changed |= ImGui::InputFloat("##input", &v, 0.0f, 0.0f, format);
+    wheel();
+    ImGui::PopID();
+    if (changed) {
+        value.store(v < minimum ? minimum : (v > maximum ? maximum : v));
+    }
+}
+
+void DrawStats(const xr12::Stats& stats, const ImVec2& display) {
+    // Near the middle: the corners of the picture are the hardest place to
+    // read in a headset.
+    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.68f), ImGuiCond_Always,
+                            ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.55f);
+    ImGui::Begin("##stats", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                     ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                     ImGuiWindowFlags_NoFocusOnAppearing);
+    const float fps = stats.frameMs > 0.0f ? 1000.0f / stats.frameMs : 0.0f;
+    const bool alternate = stats.sessionRunning && stats.immersive && !stats.mono;
+    // Alternate eye: each eye gets every other frame.
+    const float eyeFps = alternate ? fps * 0.5f : fps;
+    ImGui::Text("%.1f fps (%.1f ms)   per eye: %.1f fps (%.1f ms)", fps, stats.frameMs, eyeFps,
+                eyeFps > 0.0f ? 1000.0f / eyeFps : 0.0f);
+    ImGui::Text("worst of last 120: %.1f ms", stats.worstFrameMs);
+    guides::Resolution upscale;
+    if (guides::CurrentResolution(&upscale)) {
+        ImGui::Text("real %u x %u   upscaled %u x %u (DLSS)", upscale.inputWidth,
+                    upscale.inputHeight, upscale.outputWidth, upscale.outputHeight);
+    } else {
+        ImGui::Text("real %u x %u (no upscaling)", stats.width, stats.height);
+    }
+    if (stats.sessionRunning) {
+        ImGui::Text("%s", !stats.immersive ? "screen" : stats.mono ? "mono" : "alternate eye");
+        ImGui::Text("game+GPU %.1f ms   headset wait %.1f ms   copy+submit %.1f ms", stats.gameMs,
+                    stats.waitMs, stats.submitMs);
+    } else {
+        ImGui::TextUnformatted("headset not active");
+    }
+    ImGui::End();
+}
+
+// Hide something the game draws (a reflection, a visor...) by finding its
+// shader with yes/no questions.
+void DrawShaderHunt() {
+    using namespace hooks12;
+    const ShaderHuntStatus status = GetShaderHuntStatus();
+    ImGui::Text("Hide an object or effect (%d hidden)", status.hiddenCount);
+    if (status.capturing) {
+        ImGui::TextUnformatted("Looking at what is being drawn...");
+    } else if (!status.hunting) {
+        if (ImGui::Button("Find something to hide")) {
+            ShaderHuntStart();
+        }
+        if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+            ImGui::SetTooltip("Look at the thing you want gone, then press this.\n"
+                              "Parts of the picture will vanish; each time, answer\n"
+                              "whether the thing you want gone has vanished too.\n"
+                              "About eight answers find it.");
+        }
+        if (status.hiddenCount > 0) {
+            ImGui::SameLine();
+            if (ImGui::Button("Unhide everything")) {
+                ShaderHuntUnhideAll();
+            }
+        }
+    } else if (status.found) {
+        ImGui::TextWrapped("Found it (%016llX). Only this is hidden now. Keep it hidden?",
+                           static_cast<unsigned long long>(status.foundHash));
+        if (ImGui::Button("Keep hidden")) {
+            ShaderHuntKeepHidden();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("No, cancel")) {
+            ShaderHuntCancel();
+        }
+    } else {
+        ImGui::Text("%d possibilities left. Is the thing you want gone still visible?",
+                    status.remaining);
+        if (ImGui::Button("It is gone")) {
+            ShaderHuntAnswer(true);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Still there")) {
+            ShaderHuntAnswer(false);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) {
+            ShaderHuntCancel();
+        }
+    }
+}
+
+void DrawSettingsTab(const xr12::Stats& stats);
+void DrawUiTab();
+
+// The Hotkeys tab: one row per action, click the key to change it.
+void DrawHotkeysTab() {
+    vr12::Settings& settings = vr12::GetSettings();
+    Hotkey* hotkeys = Hotkeys();
+
+    // Waiting for the new key: the first key to go down wins, Esc cancels.
+    static bool wasDown[256] = {};
+    if (g_rebinding >= 0) {
+        for (int vk = 0x08; vk <= 0xFE; ++vk) {
+            // Not the generic or side-specific modifier keys: they are held
+            // for other things.
+            if ((vk >= VK_SHIFT && vk <= VK_MENU) || (vk >= VK_LSHIFT && vk <= VK_RMENU) ||
+                vk == VK_LWIN || vk == VK_RWIN) {
+                continue;
+            }
+            const bool down = KeyIsDown(vk);
+            const bool pressed = down && !wasDown[vk];
+            wasDown[vk] = down;
+            if (!pressed) {
+                continue;
+            }
+            if (vk != VK_ESCAPE) {
+                // One key, one action: take it away from any other.
+                for (int i = 0; i < kHotkeyCount; ++i) {
+                    if (i != g_rebinding && hotkeys[i].key->load() == vk) {
+                        hotkeys[i].key->store(0);
+                    }
+                }
+                hotkeys[g_rebinding].key->store(vk);
+                hotkeys[g_rebinding].down = true;  // do not fire on this very press
+                vr12::SaveSettings();
+            }
+            g_rebinding = -1;
+            break;
+        }
+    }
+
+    ImGui::TextWrapped("Click a key to change it, then press the new key. Esc cancels.");
+    ImGui::Spacing();
+    if (ImGui::BeginTable("##hotkeys", 3, ImGuiTableFlags_SizingStretchProp)) {
+        for (int i = 0; i < kHotkeyCount; ++i) {
+            ImGui::PushID(i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(hotkeys[i].action);
+            ImGui::TableNextColumn();
+            const std::string label =
+                (g_rebinding == i ? std::string("Press a key...")
+                                  : HotkeyName(static_cast<HotkeyId>(i))) + "###key";
+            if (ImGui::Button(label.c_str(), ImVec2(-1.0f, 0.0f))) {
+                g_rebinding = i;
+                for (int vk = 0; vk < 256; ++vk) {
+                    wasDown[vk] = KeyIsDown(vk);  // keys already held do not count
+                }
+            }
+            ImGui::TableNextColumn();
+            if (ImGui::Button("Clear")) {
+                hotkeys[i].key->store(0);
+                vr12::SaveSettings();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (ImGui::Button("Restore default keys")) {
+        for (int i = 0; i < kHotkeyCount; ++i) {
+            hotkeys[i].key->store(hotkeys[i].defaultKey);
+        }
+        g_rebinding = -1;
+        vr12::SaveSettings();
+    }
+    ImGui::Separator();
+    bool block = settings.blockInput.load();
+    if (ImGui::Checkbox("While this menu is open, keep input from the game", &block)) {
+        settings.blockInput.store(block);
+    }
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+        ImGui::SetTooltip("Controller, keyboard and mouse stop reaching the game\n"
+                          "while the menu or a prompt is showing, so navigating\n"
+                          "here does not also drive the game. Steering wheels\n"
+                          "are not affected.");
+    }
+    bool pad = settings.padOpensMenu.load();
+    if (ImGui::Checkbox("Both thumbsticks pressed in also open the menu", &pad)) {
+        settings.padOpensMenu.store(pad);
+    }
+    bool padHold = settings.padHoldCentres.load();
+    if (ImGui::Checkbox("Left thumbstick pressed in recenters, held in sets center", &padHold)) {
+        settings.padHoldCentres.store(padHold);
+    }
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+        ImGui::SetTooltip("Press and let go: Recenter.\n"
+                          "Hold for one second: your head's position becomes the\n"
+                          "driving position. Sit back, then let go to recenter.");
+    }
+    bool padHud = settings.padHoldTogglesHud.load();
+    if (ImGui::Checkbox("Right thumbstick held in for 1 second shows / hides the race HUD",
+                        &padHud)) {
+        settings.padHoldTogglesHud.store(padHud);
+    }
+    if (hotkeys[kKeyMenu].key->load() == 0 && !pad) {
+        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f),
+                           "Nothing opens the menu any more. Bind a key before closing it.");
+    }
+}
+
+// Tabs, in order. LB / RB on the controller step through them.
+constexpr int kTabCount = 4;
+int g_currentTab = 0;
+int g_tabRequest = -1;  // tab to switch to this frame, or -1
+
+// Edge-detects the shoulder buttons while the menu is open.
+void PollTabButtons() {
+    static bool leftDown = false;
+    static bool rightDown = false;
+    bool left = false;
+    bool right = false;
+    for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
+        XINPUT_STATE state{};
+        if (::XInputGetState(slot, &state) == ERROR_SUCCESS) {
+            left |= (state.Gamepad.wButtons & XINPUT_GAMEPAD_LEFT_SHOULDER) != 0;
+            right |= (state.Gamepad.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER) != 0;
+        }
+    }
+    if (g_visible && g_rebinding < 0) {
+        if (left && !leftDown) {
+            g_tabRequest = (g_currentTab + kTabCount - 1) % kTabCount;
+        }
+        if (right && !rightDown) {
+            g_tabRequest = (g_currentTab + 1) % kTabCount;
+        }
+    }
+    leftDown = left;
+    rightDown = right;
+}
+
+// BeginTabItem that honours a pending LB / RB request and records which tab
+// is showing.
+bool BeginTab(const char* label, int index) {
+    const bool open =
+        ImGui::BeginTabItem(label, nullptr,
+                            g_tabRequest == index ? ImGuiTabItemFlags_SetSelected : 0);
+    if (open) {
+        g_currentTab = index;
+    }
+    return open;
+}
+
+bool g_restartFailed = false;
+
+void DrawMenu(const xr12::Stats& stats, const ImVec2& display) {
+    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(470.0f * g_appliedScale, 0.0f), ImGuiCond_Always);
+    ImGui::Begin("ForzaMotorsportVR (" FMVR_VERSION ")###forzavr", &g_visible,
+                 ImGuiWindowFlags_NoCollapse);
+    if (g_centerError) {
+        ImGui::TextWrapped("Could not capture or save home position. Check headset tracking and forzavr.log.");
+    }
+
+    // The credit, right-aligned in the title bar, just left of the close
+    // button. Drawn by hand: a window title is a single left-aligned string.
+    {
+        const char* credit = "by Drowhunter";
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const ImVec2 corner = ImGui::GetWindowPos();
+        const float barHeight = ImGui::GetFrameHeight();
+        const float right = corner.x + ImGui::GetWindowWidth();
+        const ImVec2 at(right - barHeight - style.FramePadding.x - ImGui::CalcTextSize(credit).x,
+                        corner.y + style.FramePadding.y);
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->PushClipRect(corner, ImVec2(right, corner.y + barHeight), false);
+        draw->AddText(at, ImGui::GetColorU32(ImGuiCol_Text), credit);
+        draw->PopClipRect();
+    }
+
+    if (ImGui::BeginTabBar("##tabs")) {
+        if (BeginTab("Settings", 0)) {
+            DrawSettingsTab(stats);
+            ImGui::EndTabItem();
+        }
+        if (BeginTab("UI", 1)) {
+            DrawUiTab();
+            ImGui::EndTabItem();
+        }
+        if (BeginTab("Hotkeys", 2)) {
+            DrawHotkeysTab();
+            ImGui::EndTabItem();
+        } else {
+            g_rebinding = -1;  // left the tab mid-rebind
+        }
+        if (BeginTab("Debug", 3)) {
+            bool devKeys = vr12::GetSettings().devKeys.load();
+            if (ImGui::Checkbox("Developer keys (F1-F4 test poses, F11 frame survey)", &devKeys)) {
+                vr12::GetSettings().devKeys.store(devKeys);
+            }
+            if (ImGui::Button("Save a picture of the 3D view")) {
+                xr12::RequestMark();
+            }
+            if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+                ImGui::SetTooltip("Also on a key (Hotkeys tab, F9 by default).\n"
+                                  "Writes forzavr_mark_HHMMSS.bmp to the game folder\n"
+                                  "and a draw survey to forzavr.log.");
+            }
+            ImGui::Separator();
+            DrawShaderHunt();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+        g_tabRequest = -1;
+    }
+    ImGui::TextDisabled("LB / RB: previous / next tab");
+    ImGui::Separator();
+    if (ImGui::Button("Save settings")) {
+        vr12::SaveSettings();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(Labelled("Close", kKeyMenu, "close").c_str())) {
+        g_visible = false;
+    }
+    if (g_restartFailed) {
+        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
+                           "Could not restart automatically. Please restart the game.");
+    }
+    restart::DimCurrentWindow();
+    ImGui::End();
+    if (restart::Draw(ImVec2(display.x * 0.5f, display.y * 0.5f)) == restart::Choice::Restart) {
+        g_restartFailed = !vr12::SaveSettings() ||
+                          !restart::RestartGame(vr12::CurrentGame().steamAppId);
+    }
+}
+
+// Supersampling: the square resolution the game will render at after its
+// next start.
+void DrawRenderSize(const xr12::Stats& stats) {
+    vr12::Settings& settings = vr12::GetSettings();
+    // Up to about 57 pixels per degree on a ~108-degree headset.
+    static const int kSizes[] = {0,    2048, 2560, 2880, 3200, 3600, 3840,
+                                 4320, 4800, 5120, 5440, 5760, 6160};
+    const int current = settings.renderSize.load();
+
+    const auto label = [&](int size, char* out, size_t outSize) {
+        if (size == 0) {
+            std::snprintf(out, outSize, "Leave to the game");
+        } else if (stats.fovHorizontalDegrees > 0.0f) {
+            std::snprintf(out, outSize, "%d x %d  (%.1f pixels per degree)", size, size,
+                          static_cast<float>(size) / stats.fovHorizontalDegrees);
+        } else {
+            std::snprintf(out, outSize, "%d x %d", size, size);
+        }
+    };
+
+    char preview[64];
+    label(current, preview, sizeof(preview));
+    ImGui::TextUnformatted("Render resolution (supersampling)");
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::BeginCombo("##rendersize", preview)) {
+        for (const int size : kSizes) {
+            char text[64];
+            label(size, text, sizeof(text));
+            if (ImGui::Selectable(text, size == current)) {
+                settings.renderSize.store(size);
+                if (size != 0) {
+                    vr12::ApplyRenderSize(size);
+                }
+                vr12::SaveSettings();
+                if (size != current) {
+                    restart::Prompt("Render resolution");
+                }
+            }
+        }
+        ImGui::EndCombo();
+    }
+    guides::Resolution upscale;
+    if (guides::CurrentResolution(&upscale)) {
+        const float percent = upscale.outputWidth
+            ? 100.0f * static_cast<float>(upscale.inputWidth) / upscale.outputWidth : 0.0f;
+        ImGui::Text("DLSS renders %u x %u (%.0f%%), upscaled to %u x %u", upscale.inputWidth,
+                    upscale.inputHeight, percent, upscale.outputWidth, upscale.outputHeight);
+    }
+    if (current != 0 && (static_cast<unsigned>(current) != stats.width ||
+                         static_cast<unsigned>(current) != stats.height)) {
+        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Restart the game to apply.");
+    }
+}
+
+void DrawSettingsTab(const xr12::Stats& stats) {
+    vr12::Settings& settings = vr12::GetSettings();
+    ImGui::Text("Headset: %s", !stats.sessionRunning ? "not active"
+                               : stats.immersive && stats.mono ? "immersive mono (on track)"
+                               : stats.immersive    ? "immersive stereo (on track)"
+                                                    : "virtual screen (menus)");
+    if (stats.fovHorizontalDegrees > 0.0f) {
+        ImGui::Text("Game resolution: %u x %u  (%.1f x %.1f pixels per degree)", stats.width,
+                    stats.height, static_cast<float>(stats.width) / stats.fovHorizontalDegrees,
+                    static_cast<float>(stats.height) / stats.fovVerticalDegrees);
+    } else {
+        ImGui::Text("Game resolution: %u x %u", stats.width, stats.height);
+    }
+    DrawRenderSize(stats);
+    if (stats.fovHorizontalDegrees > 0.0f) {
+        ImGui::Text("Rendered field of view: %.0f x %.0f degrees", stats.fovHorizontalDegrees,
+                    stats.fovVerticalDegrees);
+    }
+    if (ImGui::Button(Labelled("Recenter", kKeyRecentre, "recentre").c_str())) {
+        OnRecentrePressed();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(Labelled("Set center", kKeySetCentre, "setcentre").c_str())) {
+        OnSetCentrePressed();
+    }
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+        ImGui::SetTooltip("Sets your driving position, in two steps.\n"
+                          "Press once, move your real head to where the driver's\n"
+                          "head should be, and press again. Then sit back and\n"
+                          "press Recenter. Only position is taken; the\n"
+                          "view is not rotated.");
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(Labelled("Reset center", kKeyResetCentre, "resetcentre").c_str())) {
+        OnResetCentrePressed();
+    }
+    ImGui::Text("Driving position offset: %.2f right, %.2f up, %.2f back (m)",
+                settings.seatX.load(), settings.seatY.load(), settings.seatZ.load());
+    bool recentreOnStart = settings.recentreOnStart.load();
+    if (ImGui::Checkbox("Recenter automatically when the game starts", &recentreOnStart)) {
+        settings.recentreOnStart.store(recentreOnStart);
+    }
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+        ImGui::SetTooltip("Off: restore your saved recenter position and heading.\n"
+                          "A runtime playspace reset may require recentering again.");
+    }
+    ImGui::Separator();
+
+    SliderWithInput("World scale (game units per metre)", settings.unitsPerMetre, 1.0f, 0.5f, 2.0f,
+                    "%.3f");
+    SliderWithInput("Field of view scale", settings.fovScale, 1.0f, 0.5f, 1.3f, "%.3f");
+    int renderMode = settings.renderMode.load();
+    const char* renderModes[] = {"Alternate eye (stereo)", "Mono (both eyes, full rate)"};
+    if (ImGui::Combo("Render mode", &renderMode, renderModes, 2)) {
+        settings.renderMode.store(renderMode);
+    }
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+        ImGui::SetTooltip("Alternate eye: one eye per frame, left then right -- real depth,\n"
+                          "each eye at half the frame rate.\n"
+                          "Mono: one picture from between the eyes, shown to both, every\n"
+                          "frame -- no depth, but smooth and no eye-to-eye shimmer.");
+    }
+    ImGui::Separator();
+
+    if (vr12::CurrentGame().steamAppId == 2440510) {
+        const bool pluginAvailable = xr12::AfwPlugin::Available();
+        // Depth and motion come from the game's own DLSS, through
+        // Streamline (integrations/streamline_guides.cpp).
+        const bool guidesAvailable = guides::Hooked();
+        const bool afwAvailable = guidesAvailable && pluginAvailable;
+        bool afw = settings.afwEnabled.load();
+        if (!afwAvailable) {
+            afw = false;
+            settings.afwEnabled.store(false);
+        }
+        ImGui::BeginDisabled(!afwAvailable);
+        if (ImGui::Checkbox("AFW (PureDark)", &afw))
+            settings.afwEnabled.store(afw);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) || ImGui::IsItemFocused()) {
+            ImGui::BeginTooltip();
+            if (!pluginAvailable) {
+                ImGui::TextUnformatted("PDAFWPlugin.dll is missing. Put it in THIRD_PARTY\\PureDarkAFW\n"
+                    "or beside the game's executable (from PureDark's AFW release).");
+            }
+            ImGui::Text("Depth and motion: %s", guides::SourceText());
+            ImGui::TextUnformatted("Requires DLSS on in the game's video options (NVIDIA),\n"
+                "PDAFWPlugin.dll, alternate-eye rendering, a head-tracked cockpit\n"
+                "and HUD mode Panel or Hidden.\n"
+                "Windscreen/glass and temporal artifacts remain possible.");
+            ImGui::EndTooltip();
+        }
+        if (afw) {
+            // Which frames the plugin makes the other eye from (afw_mode).
+            int mode = settings.afwMode.load();
+            ImGui::TextUnformatted("AFW source:");
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Other eye", mode == 1)) mode = 1;
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Previous frame", mode == 2)) mode = 2;
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Combined", mode == 3)) mode = 3;
+            if (mode != settings.afwMode.load()) {
+                settings.afwMode.store(mode);
+                vr12::SaveSettings();
+            }
+            ImGui::TextWrapped("AFW: %s", xr12::AfwStatus());
+        }
+        ImGui::Separator();
+    }
+
+    bool showStats = settings.showStats.load();
+    if (ImGui::Checkbox("Show performance", &showStats)) {
+        settings.showStats.store(showStats);
+    }
+    bool mirror = settings.mirrorDesktop.load();
+    if (ImGui::Checkbox("Show the game in the desktop window", &mirror)) {
+        settings.mirrorDesktop.store(mirror);
+    }
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+        ImGui::SetTooltip("On track the desktop window normally shows only the HUD on black.\n"
+                          "This copies the left eye's view into it (without the HUD).");
+    }
+    ImGui::Indent();
+    ImGui::TextDisabled("(turning off can help performance)");
+    ImGui::Unindent();
+    bool runUnfocused = settings.runUnfocused.load();
+    if (ImGui::Checkbox("Keep running when the window loses focus", &runUnfocused)) {
+        settings.runUnfocused.store(runUnfocused);
+        g_runUnfocused = runUnfocused;
+    }
+}
+
+// The UI tab: where the menu screen and the race HUD sit, and how big this
+// menu is.
+void DrawUiTab() {
+    vr12::Settings& settings = vr12::GetSettings();
+    SliderWithInput("Menu screen distance (m)", settings.screenDistance, 2.2f, 0.8f, 6.0f, "%.2f");
+    SliderWithInput("Menu screen width (m)", settings.screenWidth, 3.0f, 1.0f, 8.0f, "%.2f");
+    SliderWithInput("Menu size", settings.menuScale, 1.0f, 0.4f, 2.0f, "%.2f");
+
+    // Mixed Reality: the background colour, as a swatch that opens a picker
+    // and red / green / blue fields (0-255).
+    ImGui::Separator();
+    bool mixedReality = settings.mixedReality.load();
+    if (ImGui::Checkbox("Mixed Reality", &mixedReality)) {
+        settings.mixedReality.store(mixedReality);
+    }
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+        ImGui::SetTooltip("Off: the background is black. The colour below is kept.");
+    }
+    ImGui::BeginDisabled(!mixedReality);
+    ImGui::Dummy(ImVec2(0.0f, ImGui::GetStyle().ItemSpacing.y * 0.6f));
+    ImGui::TextUnformatted("Background colour");
+    const unsigned colour = settings.backgroundColour.load() & 0xFFFFFF;
+    float rgb[3] = {static_cast<float>((colour >> 16) & 0xFF) / 255.0f,
+                    static_cast<float>((colour >> 8) & 0xFF) / 255.0f,
+                    static_cast<float>(colour & 0xFF) / 255.0f};
+    const float side = ImGui::GetFrameHeight();
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.7f);
+    if (ImGui::ColorEdit3("##background", rgb,
+                          ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_Uint8 |
+                              ImGuiColorEditFlags_NoLabel)) {
+        const auto byte = [](float c) {
+            return static_cast<unsigned>(c <= 0.0f ? 0.0f : (c >= 1.0f ? 255.0f : c * 255.0f + 0.5f));
+        };
+        settings.backgroundColour.store((byte(rgb[0]) << 16) | (byte(rgb[1]) << 8) | byte(rgb[2]));
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("What you see around the menu or virtual screen.\n"
+                          "Virtual Desktop can turn one colour into passthrough;\n"
+                          "set the same colour here for a mixed-reality view.");
+    }
+    if (colour != 0) {
+        ImGui::SameLine();
+        if (ReloadButton("##resetbackground", side)) {
+            settings.backgroundColour.store(0);
+        }
+        if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+            ImGui::SetTooltip("Reset to default (0, 0, 0)");
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::Separator();
+    ImGui::TextUnformatted("Race HUD");
+    int hudMode = settings.hudMode.load();
+    bool hudChanged = ImGui::RadioButton("In the corners", &hudMode, 0);
+    ImGui::SameLine();
+    hudChanged |= ImGui::RadioButton("Panel", &hudMode, 1);
+    ImGui::SameLine();
+    hudChanged |=
+        ImGui::RadioButton(Labelled("Hidden", kKeyToggleHud, "hudhidden").c_str(), &hudMode, 2);
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+        ImGui::SetTooltip("No HUD while racing. The pause menu and the game's\n"
+                          "other menus are still shown. The key switches between\n"
+                          "this and the mode used before.");
+    }
+    if (hudChanged) {
+        settings.hudMode.store(hudMode);
+        if (hudMode != 2) {
+            settings.hudShownMode.store(hudMode);
+        }
+    }
+    if (hudMode == 1) {
+        SliderWithInput("HUD panel distance (m)", settings.hudDistance, 1.0f, 0.4f, 4.0f, "%.2f");
+        SliderWithInput("HUD panel width (m)", settings.hudWidth, 1.3f, 0.3f, 4.0f, "%.2f");
+        SliderWithInput("HUD panel height (m)", settings.hudHeight, -0.1f, -1.0f, 1.0f, "%.2f");
+    }
+}
+
+// The overlay's own render target, for when it must not be part of the
+// backbuffer (see OverlayTexture in the header).
+ID3D12Resource* g_texture = nullptr;
+D3D12_RESOURCE_DESC g_textureDesc{};
+bool g_drawnToTexture = false;
+
+bool EnsureTexture(const D3D12_RESOURCE_DESC& backbufferDesc) {
+    if (g_texture != nullptr && g_textureDesc.Width == backbufferDesc.Width &&
+        g_textureDesc.Height == backbufferDesc.Height) {
+        return true;
+    }
+    // A previous texture may still be referenced by a frame in flight; it is
+    // leaked rather than released under the GPU (resizes are rare).
+    g_texture = nullptr;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC desc = backbufferDesc;
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    D3D12_CLEAR_VALUE clear{};
+    clear.Format = desc.Format;
+    if (FAILED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                 D3D12_RESOURCE_STATE_RENDER_TARGET, &clear,
+                                                 IID_PPV_ARGS(&g_texture)))) {
+        return false;
+    }
+    g_textureDesc = backbufferDesc;
+    return true;
+}
+
+// Records and submits the current ImGui draw data into `target`. A backbuffer
+// arrives in PRESENT and is returned to it; our own texture lives in
+// RENDER_TARGET and is cleared to transparent first.
+void Draw(ID3D12Resource* target, bool isBackbuffer, ID3D12CommandQueue* queue) {
+    // The allocator can only be reset once the previous list has run.
+    if (g_fence->GetCompletedValue() < g_fenceValue) {
+        g_fence->SetEventOnCompletion(g_fenceValue, g_fenceEvent);
+        ::WaitForSingleObject(g_fenceEvent, 1000);
+    }
+
+    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
+    g_device->CreateRenderTargetView(target, nullptr, rtv);
+
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = target;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+
+    g_allocator->Reset();
+    g_list->Reset(g_allocator, nullptr);
+    if (isBackbuffer) {
+        g_list->ResourceBarrier(1, &barrier);
+    } else {
+        const FLOAT transparent[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        g_list->ClearRenderTargetView(rtv, transparent, 0, nullptr);
+    }
+    g_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    g_list->SetDescriptorHeaps(1, &g_srvHeap);
+    ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), g_list);
+    if (isBackbuffer) {
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+        g_list->ResourceBarrier(1, &barrier);
+    }
+    g_list->Close();
+
+    ID3D12CommandList* lists[] = {g_list};
+    queue->ExecuteCommandLists(1, lists);
+    queue->Signal(g_fence, ++g_fenceValue);
+}
+
+ID3D12Resource* CurrentBackbuffer(IDXGISwapChain* swapChain) {
+    IDXGISwapChain3* swapChain3 = nullptr;
+    ID3D12Resource* backbuffer = nullptr;
+    if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&swapChain3)))) {
+        swapChain3->GetBuffer(swapChain3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&backbuffer));
+        swapChain3->Release();
+    }
+    return backbuffer;
+}
+
+}  // namespace
+
+ID3D12Resource* OverlayTexture() {
+    return g_drawnToTexture ? g_texture : nullptr;
+}
+
+bool CenterPromptActive() {
+    return g_centreGuide != CentreGuide::Idle;
+}
+
+void RenderOverlayForMonitor(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
+    if (!g_drawnToTexture || swapChain == nullptr || queue == nullptr) {
+        return;
+    }
+    ID3D12Resource* backbuffer = CurrentBackbuffer(swapChain);
+    if (backbuffer != nullptr) {
+        if (backbuffer->GetDesc().Format == g_format) {
+            Draw(backbuffer, true, queue);
+        }
+        backbuffer->Release();
+    }
+}
+
+void RenderOverlay(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
+    // The mod's own controller reads (the menu toggle, ImGui navigation) must
+    // see the real state even while the game is being shown a blank one.
+    const hooks12::InputBlockBypass bypass;
+    g_drawnThisFrame = false;
+    g_drawnToTexture = false;
+    if (swapChain == nullptr || queue == nullptr || g_state == State::Failed) {
+        return;
+    }
+    if (g_state == State::Uninitialised) {
+        g_state = Initialise(swapChain, queue) ? State::Ready : State::Failed;
+        if (g_state == State::Failed) {
+            GVR_ERROR("overlay initialisation failed; no in-game menu");
+            return;
+        }
+    }
+
+    if (vr12::CurrentGame().steamAppId == 703860) {
+        static ULONGLONG nextWindowCheck = 0;
+        const ULONGLONG now = ::GetTickCount64();
+        if (now >= nextWindowCheck) {
+            nextWindowCheck = now + 1000;
+            DXGI_SWAP_CHAIN_DESC desc{};
+            if (SUCCEEDED(swapChain->GetDesc(&desc))) {
+                ShrinkWindow(desc);
+            } else {
+                GVR_WARN("overlay: could not read swapchain size for desktop window");
+            }
+        }
+    }
+
+    PollTabButtons();
+    if (TogglePressed()) {
+        g_visible = !g_visible;
+        if (!g_visible) {
+            vr12::SaveSettings();
+        }
+    }
+    // Also on a key, so a survey can be taken without the overlay in the frame.
+    static bool surveyKeyDown = false;
+    const bool surveyKey =
+        vr12::GetSettings().devKeys.load() && (::GetAsyncKeyState(VK_F11) & 0x8000) != 0;
+    if (surveyKey && !surveyKeyDown) {
+        hooks12::RequestHudSurvey();
+    }
+    surveyKeyDown = surveyKey;
+
+    PollCenterKey();
+    if (HotkeyPressed(kKeySetCentre)) {
+        CaptureCenter();
+        g_centreGuide = CentreGuide::Idle;
+        if (g_centerError) g_visible = true;
+    }
+    if (HotkeyPressed(kKeyResetCentre)) {
+        OnResetCentrePressed();
+    }
+    if (HotkeyPressed(kKeyToggleHud)) {
+        OnToggleHudPressed();
+    }
+    if (HotkeyPressed(kKeyPicture)) {
+        xr12::RequestMark();
+    }
+    PollLeftStick();
+    PollRightStick();
+
+    const bool showStats = vr12::GetSettings().showStats.load();
+    const bool guiding = g_centreGuide != CentreGuide::Idle;
+    const bool prompting = guiding && g_centreGuide != CentreGuide::HoldSitBack;
+    g_guideOpen = guiding;
+    g_blockingInput = (g_visible || guiding) && vr12::GetSettings().blockInput.load();
+    hooks12::SetInputBlocked(g_blockingInput);
+    if (!g_visible && !showStats && !guiding) {
+        return;
+    }
+
+    IDXGISwapChain3* swapChain3 = nullptr;
+    if (FAILED(swapChain->QueryInterface(IID_PPV_ARGS(&swapChain3)))) {
+        return;
+    }
+    ID3D12Resource* backbuffer = nullptr;
+    const HRESULT hr =
+        swapChain3->GetBuffer(swapChain3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&backbuffer));
+    swapChain3->Release();
+    if (FAILED(hr)) {
+        return;
+    }
+    const D3D12_RESOURCE_DESC desc = backbuffer->GetDesc();
+    if (desc.Format != g_format) {
+        backbuffer->Release();
+        return;  // the pipeline was built for the format seen at start-up
+    }
+
+    ApplyScale(static_cast<float>(desc.Width), static_cast<float>(desc.Height));
+    ImGui_ImplDX12_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGuiIO& io = ImGui::GetIO();
+    // The window's client area and the backbuffer can differ in size.
+    io.DisplaySize = ImVec2(static_cast<float>(desc.Width), static_cast<float>(desc.Height));
+    g_backbufferWidth = static_cast<UINT>(desc.Width);
+    g_backbufferHeight = desc.Height;
+    io.MouseDrawCursor = (g_visible && !guiding) || prompting;
+    ImGui::NewFrame();
+
+    const xr12::Stats stats = xr12::GetStats();
+    if (showStats && !guiding) {
+        DrawStats(stats, io.DisplaySize);
+    }
+    if (guiding) {
+        DrawCentreGuide(io.DisplaySize);
+    }
+    // The menu steps aside while the Set centre prompt is up.
+    if (g_visible && g_centreGuide == CentreGuide::Idle) {
+        DrawMenu(stats, io.DisplaySize);
+        if (!g_visible) {
+            vr12::SaveSettings();  // closed from its own button
+        }
+    }
+    ImGui::Render();
+    if (xr12::WantHudSplit() && EnsureTexture(desc)) {
+        Draw(g_texture, false, queue);
+        g_drawnToTexture = true;
+    } else {
+        Draw(backbuffer, true, queue);
+    }
+    g_drawnThisFrame = true;
+    backbuffer->Release();
+}
+
+}  // namespace fmvr::ui12

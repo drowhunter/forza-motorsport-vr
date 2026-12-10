@@ -1,0 +1,222 @@
+#include "vr12_settings.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <cmath>
+
+#include "common/util/log.h"
+#include "common/util/paths.h"
+#include "vr12_game.h"
+
+namespace fmvr::vr12 {
+namespace {
+
+const wchar_t kFileName[] = L"forzavr.ini";
+
+struct Entry {
+    const char* key;
+    std::atomic<float>* value;
+    float minimum;
+    float maximum;
+};
+
+}  // namespace
+
+Settings& GetSettings() {
+    static Settings settings;
+    return settings;
+}
+
+void LoadSettings() {
+    Settings& s = GetSettings();
+    const Entry entries[] = {{"units_per_metre", &s.unitsPerMetre, 0.1f, 10.0f},
+                             {"fov_scale", &s.fovScale, 0.3f, 1.5f},
+                             {"screen_distance", &s.screenDistance, 0.5f, 10.0f},
+                             {"screen_width", &s.screenWidth, 0.5f, 10.0f},
+                             {"menu_scale", &s.menuScale, 0.3f, 3.0f},
+                             {"seat_x", &s.seatX, -2.0f, 2.0f},
+                             {"seat_y", &s.seatY, -2.0f, 2.0f},
+                             {"seat_z", &s.seatZ, -2.0f, 2.0f},
+                             {"hud_distance", &s.hudDistance, 0.3f, 10.0f},
+                             {"hud_width", &s.hudWidth, 0.2f, 10.0f},
+                             {"hud_height", &s.hudHeight, -2.0f, 2.0f}};
+
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, ModuleFile(kFileName).c_str(), L"r") != 0 || file == nullptr) {
+        return;  // first run: defaults
+    }
+    bool sawMixedReality = false;
+    bool currentShortcuts = false;
+    bool currentMenuShortcut = false;
+    char line[128];
+    while (std::fgets(line, sizeof(line), file) != nullptr) {
+        unsigned colour = 0;
+        if (sscanf_s(line, " background_colour = #%x", &colour) == 1) {
+            s.backgroundColour.store(colour & 0xFFFFFF);
+            continue;
+        }
+        char key[64];
+        float value = 0.0f;
+        if (sscanf_s(line, " %63[^= ] = %f", key, static_cast<unsigned>(sizeof(key)), &value) != 2) {
+            continue;
+        }
+        for (const Entry& entry : entries) {
+            if (std::strcmp(key, entry.key) == 0) {
+                entry.value->store(std::clamp(value, entry.minimum, entry.maximum));
+            }
+        }
+        if (std::strcmp(key, "show_stats") == 0) {
+            s.showStats.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "render_size") == 0) {
+            s.renderSize.store(std::clamp(static_cast<int>(value), 0, 8192));
+        }
+        if (std::strcmp(key, "render_mode") == 0) {
+            s.renderMode.store(value != 0.0f ? 1 : 0);
+        }
+        if (CurrentGame().steamAppId == 2440510 && std::isfinite(value)) {
+            if (std::strcmp(key, "afw_enabled") == 0) s.afwEnabled.store(value != 0.0f);
+            if (std::strcmp(key, "afw_mode") == 0)
+                s.afwMode.store(std::clamp(static_cast<int>(value), 1, 3));
+        }
+        if (std::strcmp(key, "shortcut_version") == 0) currentShortcuts = value >= 1;
+        if (std::strcmp(key, "menu_shortcut_version") == 0) currentMenuShortcut = value >= 1;
+        if (std::strcmp(key, "mirror_desktop") == 0) {
+            s.mirrorDesktop.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "run_unfocused") == 0) {
+            s.runUnfocused.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "window_size") == 0) {
+            s.windowSize.store(std::clamp(static_cast<int>(value), 0, 8192));
+        }
+        const struct {
+            const char* name;
+            std::atomic<int>* value;
+        } keys[] = {{"key_menu", &s.keyMenu},
+                    {"key_recentre", &s.keyRecentre},
+                    {"key_set_centre", &s.keySetCentre},
+                    {"key_reset_centre", &s.keyResetCentre},
+                    {"key_toggle_hud", &s.keyToggleHud},
+                    {"key_picture", &s.keyPicture}};
+        for (const auto& entry : keys) {
+            if (std::strcmp(key, entry.name) == 0) {
+                entry.value->store(std::clamp(static_cast<int>(value), 0, 254));
+            }
+        }
+        if (std::strcmp(key, "pad_opens_menu") == 0) {
+            s.padOpensMenu.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "pad_hold_centres") == 0) {
+            s.padHoldCentres.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "pad_hold_toggles_hud") == 0) {
+            s.padHoldTogglesHud.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "recentre_on_start") == 0) {
+            s.recentreOnStart.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "mixed_reality") == 0) {
+            s.mixedReality.store(value != 0.0f);
+            sawMixedReality = true;
+        }
+        if (std::strcmp(key, "block_input") == 0) {
+            s.blockInput.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "dev_keys") == 0) {
+            s.devKeys.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "camera_probe") == 0) {
+            s.cameraProbe.store(std::clamp(static_cast<int>(value), 0, 45));
+        }
+        if (std::strcmp(key, "hud_mode") == 0) {
+            s.hudMode.store(std::clamp(static_cast<int>(value), 0, 2));
+        }
+        if (std::strcmp(key, "hud_shown_mode") == 0) {
+            s.hudShownMode.store(std::clamp(static_cast<int>(value), 0, 1));
+        }
+    }
+    std::fclose(file);
+    if (!currentMenuShortcut && s.keyMenu.load() == VK_INSERT) {
+        s.keyMenu.store(VK_F10);
+        GVR_INFO("settings: migrated the default menu shortcut from Insert to F10");
+    }
+    if (!currentShortcuts) {
+        s.keyRecentre.store(0x74);
+        s.keySetCentre.store(0x75);
+        s.keyResetCentre.store(0x76);
+        s.keyToggleHud.store(0x77);
+        if (s.keyMenu.load() >= 0x74 && s.keyMenu.load() <= 0x77)
+            s.keyMenu.store(0x79);  // F10, clear of F5-F8 and OptiScaler's Insert.
+        GVR_INFO("settings: migrated shortcuts to F5/F6/F7/F8; save to keep custom bindings");
+    }
+    // A settings file from before the switch existed: a colour that was set
+    // was in use.
+    if (!sawMixedReality && s.backgroundColour.load() != 0) {
+        s.mixedReality.store(true);
+    }
+    GVR_INFO("settings loaded: units/metre %.3f, fov scale %.3f, screen %.2f m wide at %.2f m",
+             s.unitsPerMetre.load(), s.fovScale.load(), s.screenWidth.load(),
+             s.screenDistance.load());
+}
+
+bool SaveSettings() {
+    const Settings& s = GetSettings();
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, ModuleFile(kFileName).c_str(), L"w") != 0 || file == nullptr) {
+        GVR_WARN("could not write forzavr.ini");
+        return false;
+    }
+    std::fprintf(file, "units_per_metre = %.4f\n", s.unitsPerMetre.load());
+    std::fprintf(file, "fov_scale = %.4f\n", s.fovScale.load());
+    std::fprintf(file, "screen_distance = %.3f\n", s.screenDistance.load());
+    std::fprintf(file, "screen_width = %.3f\n", s.screenWidth.load());
+    std::fprintf(file, "seat_x = %.4f\n", s.seatX.load());
+    std::fprintf(file, "seat_y = %.4f\n", s.seatY.load());
+    std::fprintf(file, "seat_z = %.4f\n", s.seatZ.load());
+    std::fprintf(file, "show_stats = %d\n", s.showStats.load() ? 1 : 0);
+    std::fprintf(file, "menu_scale = %.3f\n", s.menuScale.load());
+    std::fprintf(file, "render_size = %d\n", s.renderSize.load());
+    std::fprintf(file, "render_mode = %d\n", s.renderMode.load());
+    if (CurrentGame().steamAppId == 2440510) {
+        std::fprintf(file, "afw_enabled = %d\n", s.afwEnabled.load() ? 1 : 0);
+        std::fprintf(file, "afw_mode = %d\n", s.afwMode.load());
+    }
+    std::fprintf(file, "mirror_desktop = %d\n", s.mirrorDesktop.load() ? 1 : 0);
+    std::fprintf(file, "run_unfocused = %d\n", s.runUnfocused.load() ? 1 : 0);
+    std::fprintf(file, "window_size = %d\n", s.windowSize.load());
+    std::fprintf(file, "key_menu = %d\n", s.keyMenu.load());
+    std::fprintf(file, "menu_shortcut_version = 1\n");
+    std::fprintf(file, "key_recentre = %d\n", s.keyRecentre.load());
+    std::fprintf(file, "shortcut_version = 1\n");
+    std::fprintf(file, "key_set_centre = %d\n", s.keySetCentre.load());
+    std::fprintf(file, "key_reset_centre = %d\n", s.keyResetCentre.load());
+    std::fprintf(file, "key_toggle_hud = %d\n", s.keyToggleHud.load());
+    std::fprintf(file, "key_picture = %d\n", s.keyPicture.load());
+    std::fprintf(file, "pad_opens_menu = %d\n", s.padOpensMenu.load() ? 1 : 0);
+    std::fprintf(file, "pad_hold_centres = %d\n", s.padHoldCentres.load() ? 1 : 0);
+    std::fprintf(file, "pad_hold_toggles_hud = %d\n", s.padHoldTogglesHud.load() ? 1 : 0);
+    std::fprintf(file, "recentre_on_start = %d\n", s.recentreOnStart.load() ? 1 : 0);
+    std::fprintf(file, "block_input = %d\n", s.blockInput.load() ? 1 : 0);
+    std::fprintf(file, "dev_keys = %d\n", s.devKeys.load() ? 1 : 0);
+    if (s.cameraProbe.load() != 0) {
+        std::fprintf(file, "camera_probe = %d\n", s.cameraProbe.load());
+    }
+    std::fprintf(file, "mixed_reality = %d\n", s.mixedReality.load() ? 1 : 0);
+    std::fprintf(file, "background_colour = #%06X\n", s.backgroundColour.load());
+    std::fprintf(file, "hud_mode = %d\n", s.hudMode.load());
+    std::fprintf(file, "hud_shown_mode = %d\n", s.hudShownMode.load());
+    std::fprintf(file, "hud_distance = %.3f\n", s.hudDistance.load());
+    std::fprintf(file, "hud_width = %.3f\n", s.hudWidth.load());
+    std::fprintf(file, "hud_height = %.3f\n", s.hudHeight.load());
+    const bool writeFailed = std::ferror(file) != 0;
+    const bool closeFailed = std::fclose(file) != 0;
+    if (writeFailed || closeFailed) {
+        GVR_WARN("could not finish writing forzavr.ini");
+        return false;
+    }
+    return true;
+}
+
+}  // namespace fmvr::vr12

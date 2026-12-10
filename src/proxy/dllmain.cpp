@@ -1,0 +1,74 @@
+// Entry point of ForzaMotorsportVR, built as dxgi.dll and placed beside
+// forza_steamworks_release_final.exe.
+//
+// In any other process that loads it from the game folder (crash reporter,
+// helper tools) it is a plain forwarding proxy: no log, no hooks.
+
+#include <windows.h>
+
+#include "hooks/dx12_hooks.h"
+#include "common/util/log.h"
+#include "common/util/paths.h"
+#include "vr12_game.h"
+#include "vr12_game_config.h"
+#include "integrations/upscaler_guides.h"
+
+namespace {
+
+// Hook installation creates D3D objects, which loads graphics drivers, which
+// is not legal under the loader lock. Do it from a thread, not DllMain.
+DWORD WINAPI InitThread(LPVOID) {
+    using namespace fmvr;
+
+    log::Init(false);
+    log::SetMinLevel(log::Level::Trace);
+
+    GVR_INFO("ForzaMotorsportVR %s starting in %ls", FMVR_VERSION, ProcessName().c_str());
+    GVR_INFO("game directory: %ls", ModuleDirectory().c_str());
+
+    if (!hooks12::InstallDx12Hooks()) {
+        GVR_ERROR("dx12 hook installation failed; running as a plain forwarding proxy");
+        return 1;
+    }
+    GVR_INFO("waiting for the game's swapchain");
+    return 0;
+}
+
+bool g_active = false;
+
+}  // namespace
+
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
+    switch (reason) {
+        case DLL_PROCESS_ATTACH: {
+            fmvr::SetSelfModule(module);
+            ::DisableThreadLibraryCalls(module);
+            g_active = fmvr::vr12::IsGameProcess();
+            if (!g_active) {
+                break;
+            }
+            fmvr::vr12::ApplyGameConfigAtStartup();
+            // Before the game's code runs and looks Streamline up.
+            fmvr::guides::InstallEarly();
+            HANDLE thread = ::CreateThread(nullptr, 0, &InitThread, nullptr, 0, nullptr);
+            if (thread != nullptr) {
+                ::CloseHandle(thread);
+            }
+            break;
+        }
+
+        case DLL_PROCESS_DETACH:
+            if (!g_active) {
+                break;
+            }
+            if (reserved == nullptr) {
+                fmvr::hooks12::RemoveDx12Hooks();
+            }
+            fmvr::log::Shutdown();
+            break;
+
+        default:
+            break;
+    }
+    return TRUE;
+}
