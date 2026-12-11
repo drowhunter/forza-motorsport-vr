@@ -186,6 +186,7 @@ fmvr_test(CenterGestureTests tests/center_gesture_tests.cpp)
 fmvr_test(MonoViewTests tests/mono_view_tests.cpp)
 target_link_libraries(MonoViewTests PRIVATE openxr_loader)
 fmvr_test(DesktopWindowTests tests/desktop_window_size_tests.cpp)
+fmvr_test(ForzaUserConfigTests tests/forza_user_config_tests.cpp)
 fmvr_test(RecenterOriginTests tests/recenter_origin_tests.cpp
           src/common/recenter_origin.cpp src/common/util/log.cpp src/common/util/paths.cpp)
 fmvr_test(RttiTests tests/rtti_tests.cpp src/common/rtti.cpp)

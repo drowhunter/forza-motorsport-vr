@@ -133,3 +133,22 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
   rendered 72: picture stretched 1.38x, "warped / rotates when looking
   around". Fixed by clipping the eye's FOV to the rendered frustum and then
   widening the game's FOV. [H] reported, [S] cause from the log
+
+## Game settings (2026-12-11)
+
+- [S] Graphics settings are plain XML in
+  `%LOCALAPPDATA%\Microsoft.ForzaMotorsport\User_SteamLocalStorageDirectory\ConnectedStorage\ForzaUserConfigSelections\UserConfigSelections`
+  (read with a text viewer). `<settings>` holds `<Fullscreen value="1"/>`
+  etc.; `<selections>` holds `<option id="IDS_..._Label" value="..."/>`:
+  `IDS_Resolution_Label` = "1920x1080", `IDS_TAA_Label` = IDS_On,
+  `IDS_DLSSMode_Label` = IDS_DLSS_Off, `IDS_ResolutionScale_Label`,
+  `IDS_MotionBlurQuality_Label` / `IDS_MotionBlurInCockpit_Label` = IDS_Dynamic.
+- [S] The user's settings during headset run 1: 1920x1080, DLSS off, TAA on.
+  With the eye using ~60% of the width, the headset got ~1150 x 1080 pixels
+  over 94 x 90 degrees (about 12 pixels per degree; the panel shows ~25):
+  the likely main cause of the aliasing reported in run 1.
+- Not yet measured: whether the game accepts a windowed resolution that is
+  not a monitor mode (e.g. 2160x2160). The test on 2026-12-11 could not run:
+  with Windows showing a single 1920x1080 display ("WinDisc"), the game
+  crashed at startup at exe+0x95A216 **without the mod** too (the game's own
+  `%LOCALAPPDATA%\Temp.scratch\CrashReport.xml`, Windows event 1000).

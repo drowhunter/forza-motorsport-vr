@@ -19,7 +19,8 @@ _Last updated: 2026-12-11 (headset round 1 answered; FOV matched; menus flat)_
 | Input blocking while menu open | Off (XInput patch kills the game) | [S] |
 | Streamline (DLSS) guides for AFW | Wrapped (slSetTag / slSetConstants / slEvaluateFeature found); layouts not yet checked | - |
 | AFW camera base matrix | Not wired for Forza | - |
-| HUD split, game config, installer | Not started | - |
+| Game config (square render size) | Written (`UserConfigSelections`), off by default; game's acceptance not yet tested | [S] unit test only |
+| HUD split, installer | Not started | - |
 
 ## What is deployed
 
@@ -34,8 +35,10 @@ written by test runs. The game's own settings now use the **Cockpit** camera
 - Pause menu stays immersive (cockpit renders behind it); needs the HUD/UI
   split.
 - The game renders 16:9 at ~122 x 91 degrees: only ~60% of the width is
-  used by the eye. A squarer render size would put the pixels where the
-  headset needs them.
+  used by the eye. Run 1 was at 1920x1080 (about 12 pixels per degree in
+  the eye): aliased. The square render size (DECISIONS 13) needs a test run.
+- 2026-12-11: the game crashes at startup without the mod while Windows
+  shows only the "WinDisc" 1920x1080 display (ENGINE-NOTES, Game settings).
 - FOV beyond 90.7 degrees vertical (taller headsets) is cropped.
 - AFW: `xr12::SetRenderCameraBase` expects Legends' convention; not called.
 
@@ -43,4 +46,4 @@ written by test runs. The game's own settings now use the **Cockpit** camera
 
 1. [H] Headset round 2 (FOV and menus).
 2. [S] HUD / UI split (pause menu, HUD panel).
-3. [S] Render size / aspect for the headset.
+3. [S] Test the square render size once the game starts again; then make it the default.

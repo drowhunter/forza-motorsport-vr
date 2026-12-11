@@ -42,3 +42,9 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     (outputs), the game's slider (max 65).
 12. **Immersive only while CCamDriver is rendered** (`camera_cockpit_only`),
     so the garage and menus stay on the virtual screen.
+13. **Square render size through the game's settings file**, as in GRID
+    Legends: the overlay's render resolution writes `UserConfigSelections`
+    (windowed, `IDS_Resolution_Label` = NxN, motion blur off) for the next
+    start; a backup is kept as `*.fmvr-backup`. Off by default
+    (`render_size = 0` leaves the file alone) until the game is seen to accept
+    a square windowed size and the motion blur value names.
