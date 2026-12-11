@@ -1,5 +1,4 @@
 #include "ui/overlay12.h"
-#include "ui/desktop_window_size.h"
 #include "ui/center_gesture.h"
 #include "ui/menu_toggle_gesture.h"
 
@@ -86,7 +85,7 @@ UINT g_backbufferHeight = 0;
 bool g_guideOpen = false;  // the Set centre prompt is showing
 bool g_blockingInput = false;  // the game is not being given input right now
 bool g_runUnfocused = false;
-bool g_windowShrunk = false;
+bool g_allowLargeWindow = false;  // set by SizeWindowForRender
 
 LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     if (g_visible || g_guideOpen) {
@@ -119,15 +118,15 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
         hide |= message == WM_ACTIVATE && LOWORD(wParam) == WA_INACTIVE;
         hide |= message == WM_KILLFOCUS;
     }
-    if (g_windowShrunk) {
-        // The desktop window has been made smaller than the render; the game
-        // would answer a size change by resizing its render to match.
-        // Both ends of a drag are hidden, never just one: round 31 hid only
-        // WM_EXITSIZEMOVE, so after the window was dragged the game believed
-        // the drag was still going on and stopped drawing (the overlay then
-        // smeared over stale frames).
-        hide |= message == WM_SIZE || message == WM_SIZING || message == WM_WINDOWPOSCHANGED ||
-                message == WM_ENTERSIZEMOVE || message == WM_EXITSIZEMOVE;
+    if (g_allowLargeWindow && message == WM_GETMINMAXINFO) {
+        // Windows limits a window to the desktop's size; the square render
+        // window is larger than the monitor.
+        const LRESULT result =
+            ::CallWindowProcW(g_originalWndProc, window, message, wParam, lParam);
+        auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
+        info->ptMaxTrackSize = {16384, 16384};
+        info->ptMaxSize = {16384, 16384};
+        return result;
     }
     if (hide) {
         return ::DefWindowProcW(window, message, wParam, lParam);
@@ -135,70 +134,64 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
     return ::CallWindowProcW(g_originalWndProc, window, message, wParam, lParam);
 }
 
-// With a large square render resolution the game makes its window as big as
-// the render, i.e. bigger than the monitor. The swapchain does not need the
-// window to match (DXGI scales on present), so the window is shrunk and the
-// game is kept from noticing.
-void ShrinkWindow(const DXGI_SWAP_CHAIN_DESC& desc) {
-    const vr12::Settings& settings = vr12::GetSettings();
-    const int side = settings.windowSize.load();
-    const bool grid2019 = vr12::CurrentGame().steamAppId == 703860;
-    if (side <= 0 || settings.renderSize.load() == 0 || desc.BufferDesc.Width == 0 ||
-        desc.BufferDesc.Height == 0 ||
-        (!grid2019 && desc.BufferDesc.Width <= static_cast<UINT>(side))) {
+// The render's width for a height of `side`: wide enough that the game's
+// horizontal field of view covers the headset's, given that the game renders
+// at most ~90.7 degrees vertically (docs/ENGINE-NOTES.md, "Field of view").
+// Square until the headset's field of view is known.
+int RenderWidthFor(int side, const xr12::Stats& stats) {
+    if (stats.fovHorizontalDegrees <= 0.0f || stats.fovVerticalDegrees <= 0.0f) return side;
+    constexpr float kHalfRad = 0.5f / 57.29578f;
+    const float tanH = std::tan(stats.fovHorizontalDegrees * kHalfRad);
+    const float tanV = std::min(std::tan(stats.fovVerticalDegrees * kHalfRad),
+                                std::tan(90.7f * kHalfRad));
+    const float aspect = std::clamp(tanH / tanV, 1.0f, 2.0f);
+    return (static_cast<int>(static_cast<float>(side) * aspect) + 7) & ~7;
+}
+
+// In windowed mode Forza Motorsport renders at the window's client size
+// ("Native window resolution"; its settings file's resolution is ignored).
+// For a square render the window is made render_size x render_size, larger
+// than the monitor; WM_GETMINMAXINFO is answered so Windows allows that. The
+// game sees the resize and resizes its swapchain. Attempts are bounded so a
+// game that refuses does not get resized every second.
+
+void SizeWindowForRender(const DXGI_SWAP_CHAIN_DESC& desc) {
+    static int attempts = 0;
+    const int side = vr12::GetSettings().renderSize.load();
+    if (side <= 0 || !desc.Windowed || attempts >= 4 || ::IsIconic(g_window)) {
         return;
     }
-    RECT rect{0, 0, side,
-              static_cast<LONG>(static_cast<long long>(side) * desc.BufferDesc.Height /
-                                desc.BufferDesc.Width)};
+    const xr12::Stats stats = xr12::GetStats();
+    if (stats.fovHorizontalDegrees <= 0.0f) return;  // the headset's FOV is not known yet
+    const int width = RenderWidthFor(side, stats);
+    static int lastTarget = 0;
+    if (lastTarget != width * 65536 + side) {  // a new size gets its own attempts
+        lastTarget = width * 65536 + side;
+        attempts = 0;
+    }
+    RECT client{};
+    if (!::GetClientRect(g_window, &client)) return;
+    if (client.right == width && client.bottom == side) {
+        return;  // the window is right; the swapchain follows when the game resizes
+    }
+    ++attempts;
     const DWORD style = static_cast<DWORD>(::GetWindowLongPtrW(g_window, GWL_STYLE));
     const DWORD exStyle = static_cast<DWORD>(::GetWindowLongPtrW(g_window, GWL_EXSTYLE));
-    int x = 40;
-    int y = 40;
-    if (grid2019) {
-        if (::IsIconic(g_window)) return;
-        MONITORINFO monitor{sizeof(MONITORINFO)};
-        if (!::GetMonitorInfoW(::MonitorFromWindow(g_window, MONITOR_DEFAULTTONEAREST), &monitor)) {
-            GVR_WARN("overlay: could not read the desktop work area (error %lu)", ::GetLastError());
-            return;
-        }
-        RECT border{};
-        if (!::AdjustWindowRectEx(&border, style, FALSE, exStyle)) {
-            GVR_WARN("overlay: could not calculate desktop window borders (error %lu)",
-                     ::GetLastError());
-            return;
-        }
-        const auto size = FitDesktopWindow(
-            desc.BufferDesc.Width, desc.BufferDesc.Height, side,
-            monitor.rcWork.right - monitor.rcWork.left - (border.right - border.left) - 80,
-            monitor.rcWork.bottom - monitor.rcWork.top - (border.bottom - border.top) - 80);
-        if (size.width == 0 || size.height == 0) return;
-        RECT client{};
-        if (!::GetClientRect(g_window, &client)) {
-            GVR_WARN("overlay: could not read desktop client size (error %lu)", ::GetLastError());
-            return;
-        }
-        if (client.right == size.width && client.bottom == size.height) {
-            return;
-        }
-        rect = {0, 0, size.width, size.height};
-        x = monitor.rcWork.left + 40;
-        y = monitor.rcWork.top + 40;
-    }
+    RECT rect{0, 0, width, side};
     if (!::AdjustWindowRectEx(&rect, style, FALSE, exStyle)) {
-        GVR_WARN("overlay: could not calculate desktop window size (error %lu)", ::GetLastError());
+        GVR_WARN("overlay: could not calculate the window size (error %lu)", ::GetLastError());
         return;
     }
-    const bool wasShrunk = g_windowShrunk;
-    g_windowShrunk = true;  // before the resize, so its own messages are hidden too
-    if (!::SetWindowPos(g_window, nullptr, x, y, rect.right - rect.left, rect.bottom - rect.top,
+    g_allowLargeWindow = true;
+    if (!::SetWindowPos(g_window, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
                         SWP_NOZORDER | SWP_NOACTIVATE)) {
-        GVR_WARN("overlay: could not shrink desktop window (error %lu)", ::GetLastError());
-        g_windowShrunk = wasShrunk;
+        GVR_WARN("overlay: could not resize the window (error %lu)", ::GetLastError());
         return;
     }
-    GVR_INFO("overlay: desktop window resized (render stays %ux%u)",
-             desc.BufferDesc.Width, desc.BufferDesc.Height);
+    ::GetClientRect(g_window, &client);
+    GVR_INFO("overlay: window client %ldx%ld for a %dx%d render (swapchain %ux%u, attempt %d)",
+             client.right, client.bottom, width, side, desc.BufferDesc.Width,
+             desc.BufferDesc.Height, attempts);
 }
 
 bool Initialise(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
@@ -259,7 +252,7 @@ bool Initialise(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
     g_runUnfocused = vr12::GetSettings().runUnfocused.load();
     g_originalWndProc = reinterpret_cast<WNDPROC>(
         ::SetWindowLongPtrW(g_window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&WndProc)));
-    ShrinkWindow(desc);
+    SizeWindowForRender(desc);
     if (vr12::GetSettings().inputHook.load()) {
         hooks12::InstallInputBlock();
     } else {
@@ -1039,8 +1032,8 @@ void DrawMenu(const xr12::Stats& stats, const ImVec2& display) {
     }
 }
 
-// Supersampling: the square resolution the game will render at after its
-// next start.
+// Supersampling: the render height (the width follows the headset's field of
+// view, RenderWidthFor). Applied by resizing the game's window.
 void DrawRenderSize(const xr12::Stats& stats) {
     vr12::Settings& settings = vr12::GetSettings();
     // Up to about 57 pixels per degree on a ~108-degree headset.
@@ -1051,9 +1044,13 @@ void DrawRenderSize(const xr12::Stats& stats) {
     const auto label = [&](int size, char* out, size_t outSize) {
         if (size == 0) {
             std::snprintf(out, outSize, "Leave to the game");
-        } else if (stats.fovHorizontalDegrees > 0.0f) {
-            std::snprintf(out, outSize, "%d x %d  (%.1f pixels per degree)", size, size,
-                          static_cast<float>(size) / stats.fovHorizontalDegrees);
+        } else if (stats.fovVerticalDegrees > 0.0f) {
+            // Pixels per degree at the centre, along the height (the game
+            // renders at most ~90.7 degrees vertically).
+            const float rad = std::min(stats.fovVerticalDegrees, 90.7f) * 0.5f / 57.29578f;
+            std::snprintf(out, outSize, "%d x %d  (%.1f pixels per degree)",
+                          RenderWidthFor(size, stats), size,
+                          0.5f * static_cast<float>(size) / std::tan(rad) / 57.29578f);
         } else {
             std::snprintf(out, outSize, "%d x %d", size, size);
         }
@@ -1087,8 +1084,9 @@ void DrawRenderSize(const xr12::Stats& stats) {
         ImGui::Text("DLSS renders %u x %u (%.0f%%), upscaled to %u x %u", upscale.inputWidth,
                     upscale.inputHeight, percent, upscale.outputWidth, upscale.outputHeight);
     }
-    if (current != 0 && (static_cast<unsigned>(current) != stats.width ||
-                         static_cast<unsigned>(current) != stats.height)) {
+    if (current != 0 &&
+        (static_cast<unsigned>(RenderWidthFor(current, stats)) != stats.width ||
+         static_cast<unsigned>(current) != stats.height)) {
         ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Restart the game to apply.");
     }
 }
@@ -1425,14 +1423,14 @@ void RenderOverlay(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
         }
     }
 
-    if (vr12::CurrentGame().steamAppId == 703860) {
+    {
         static ULONGLONG nextWindowCheck = 0;
         const ULONGLONG now = ::GetTickCount64();
         if (now >= nextWindowCheck) {
             nextWindowCheck = now + 1000;
             DXGI_SWAP_CHAIN_DESC desc{};
             if (SUCCEEDED(swapChain->GetDesc(&desc))) {
-                ShrinkWindow(desc);
+                SizeWindowForRender(desc);
             } else {
                 GVR_WARN("overlay: could not read swapchain size for desktop window");
             }

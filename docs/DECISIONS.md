@@ -42,9 +42,12 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     (outputs), the game's slider (max 65).
 12. **Immersive only while CCamDriver is rendered** (`camera_cockpit_only`),
     so the garage and menus stay on the virtual screen.
-13. **Square render size through the game's settings file**, as in GRID
-    Legends: the overlay's render resolution writes `UserConfigSelections`
-    (windowed, `IDS_Resolution_Label` = NxN, motion blur off) for the next
-    start; a backup is kept as `*.fmvr-backup`. Off by default
-    (`render_size = 0` leaves the file alone) until the game is seen to accept
-    a square windowed size and the motion blur value names.
+13. **Render size through a resized game window.** Forza in windowed mode
+    renders at its window's client size ("Native window resolution"; the
+    resolution in `UserConfigSelections` is ignored). The mod sets the game
+    to windowed in that file (backup `*.fmvr-backup`, motion blur off too)
+    and resizes the window to `render_size` high and as wide as the
+    headset's horizontal FOV needs at the game's ~90.7 degree vertical cap,
+    larger than the monitor (WM_GETMINMAXINFO answered). Default 2880.
+    Rejected: GRID Legends' window shrink (Forza would shrink its render),
+    a 16:9 render (the eye used ~60% of it).

@@ -37,9 +37,10 @@ inline bool PatchUserConfig(std::string* text, int size) {
     if (size == 0) return false;
     const std::string before = *text;
     {
-        // A square render: the headset's field of view is roughly square, a
-        // 16:9 picture wastes about 40% of its width (docs/DECISIONS.md 13).
-        // Windowed, because a fullscreen mode must be one the monitor has.
+        // Windowed: the game then renders at its window's size, which the
+        // overlay sets for the headset (docs/DECISIONS.md 13). The resolution
+        // entry is ignored in windowed mode ("Native window resolution") and
+        // is written only to keep the file consistent.
         const std::string side = std::to_string(size);
         SetXmlValue(text, "<Fullscreen ", "0");
         SetOption(text, "IDS_Fullscreen_Label", "IDS_Off");

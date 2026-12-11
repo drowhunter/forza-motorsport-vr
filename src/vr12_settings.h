@@ -87,11 +87,11 @@ struct Settings {
     std::atomic<bool> inputHook{false};
     // Multiplies the overlay's size (which already follows the resolution).
     std::atomic<float> menuScale{1.0f};
-    // Side of the square render resolution written into the game's config for
-    // the next start, in pixels; 0 leaves the game's own setting alone. The
-    // default suits a headset far better than any monitor resolution: the
-    // picture is spread over a roughly square field of view.
-    std::atomic<int> renderSize{0};
+    // Render height in pixels; 0 leaves the game's own setting alone. The
+    // game is set to windowed in its config (next start) and its window is
+    // resized to this height and a width that covers the headset's field of
+    // view (overlay12.cpp, RenderWidthFor): Forza renders at its window size.
+    std::atomic<int> renderSize{2880};
     // 0: alternate-eye stereo. 1: one centre view per frame shown to both eyes.
     std::atomic<int> renderMode{0};
     // Experimental OptiScaler/PureDark AFW, GRID Legends only. Opt-in.

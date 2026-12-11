@@ -147,8 +147,18 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
   With the eye using ~60% of the width, the headset got ~1150 x 1080 pixels
   over 94 x 90 degrees (about 12 pixels per degree; the panel shows ~25):
   the likely main cause of the aliasing reported in run 1.
-- Not yet measured: whether the game accepts a windowed resolution that is
-  not a monitor mode (e.g. 2160x2160). The test on 2026-12-11 could not run:
-  with Windows showing a single 1920x1080 display ("WinDisc"), the game
-  crashed at startup at exe+0x95A216 **without the mod** too (the game's own
-  `%LOCALAPPDATA%\Temp.scratch\CrashReport.xml`, Windows event 1000).
+- [S] Windowed (`<Fullscreen value="0"/>`) the Display tab shows
+  Resolution = "Native window resolution" and the game renders at the
+  window's client size; a "2880x2880" resolution entry is kept in the file
+  but ignored (swapchain stayed 2560x1440). Resizing the window to
+  2880x2880 / 3920x2880 (larger than the 2560x1440 monitor, with
+  WM_GETMINMAXINFO raised) made the game resize its swapchain to match
+  (log "headset swapchain 2: 3920x2880"). The game resets its window once
+  at ~32 s after start; the mod resizes it again.
+- [S] At 3920x2880 in a race the game renders 108.1 x 90.7 degrees; the
+  xrsim eye (108 x 110 asked) is filled across its width (eye dump
+  2026-12-11), each eye using 3150x2814 of the render.
+- [S] 2026-12-11 morning: with Windows showing a single 1920x1080 display
+  ("WinDisc"), the game crashed at startup at exe+0x95A216 **without the
+  mod** too (its own `%LOCALAPPDATA%\Temp.scratch\CrashReport.xml`). It
+  started normally again once the usual monitors were back.

@@ -19,7 +19,7 @@ _Last updated: 2026-12-11 (headset round 1 answered; FOV matched; menus flat)_
 | Input blocking while menu open | Off (XInput patch kills the game) | [S] |
 | Streamline (DLSS) guides for AFW | Wrapped (slSetTag / slSetConstants / slEvaluateFeature found); layouts not yet checked | - |
 | AFW camera base matrix | Not wired for Forza | - |
-| Game config (square render size) | Written (`UserConfigSelections`), off by default; game's acceptance not yet tested | [S] unit test only |
+| Render size for the headset | Windowed + window resized to 2880 high, width from the headset FOV; game follows (3920x2880 on xrsim, 108 x 90.7 degrees rendered) | [S] xrsim; [H] pending |
 | HUD split, installer | Not started | - |
 
 ## What is deployed
@@ -34,11 +34,12 @@ written by test runs. The game's own settings now use the **Cockpit** camera
 
 - Pause menu stays immersive (cockpit renders behind it); needs the HUD/UI
   split.
-- The game renders 16:9 at ~122 x 91 degrees: only ~60% of the width is
-  used by the eye. Run 1 was at 1920x1080 (about 12 pixels per degree in
-  the eye): aliased. The square render size (DECISIONS 13) needs a test run.
-- 2026-12-11: the game crashes at startup without the mod while Windows
-  shows only the "WinDisc" 1920x1080 display (ENGINE-NOTES, Game settings).
+- Run 1 was at 1920x1080 (about 12 pixels per degree in the eye): aliased.
+  Now 2880 high (about 28 pixels per degree); TAA under alternate-eye
+  stereo may still blur or alias (headset check).
+- The desktop window is larger than the monitor (it is the render).
+- The game crashes at startup without the mod when Windows shows only a
+  1920x1080 "WinDisc" display (ENGINE-NOTES, Game settings).
 - FOV beyond 90.7 degrees vertical (taller headsets) is cropped.
 - AFW: `xr12::SetRenderCameraBase` expects Legends' convention; not called.
 
@@ -46,4 +47,4 @@ written by test runs. The game's own settings now use the **Cockpit** camera
 
 1. [H] Headset round 2 (FOV and menus).
 2. [S] HUD / UI split (pause menu, HUD panel).
-3. [S] Test the square render size once the game starts again; then make it the default.
+3. [H] Headset round 2 also covers sharpness at the new render size.

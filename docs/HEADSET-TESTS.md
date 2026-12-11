@@ -36,6 +36,15 @@ Same start as round 1 (cockpit view, Free Play > Quick Event).
 4. In the garage / main menus, is the picture a flat screen that stays put?
 5. In the pause menu during a race, what do you see? (Known: still head
    tracked.)
-6. Anything else that looks wrong?
+6. Is the picture sharp now, or still jagged / shimmering on edges (fences,
+   the cockpit frame)? The game now renders about 3540 x 2880 for your
+   headset instead of 1920 x 1080. If still jagged: set Render mode to
+   mono in the overlay and say whether that changes it (TAA and alternate
+   eyes).
+7. Frame rate: smooth, or stutters?
+8. Anything else that looks wrong?
+
+Note: the game now runs in a window larger than your monitor; that is
+expected.
 
 Afterwards, please send `forzavr.log` from the game folder.
