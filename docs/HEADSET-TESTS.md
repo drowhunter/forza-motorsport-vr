@@ -24,7 +24,16 @@ large and follows the head; 7 not while driving; 8 yes. Cause of 1, 4: FOV
 mismatch (game 72 degrees vertical, headset 90). Cause of 6: garage camera
 taken as the cockpit.
 
-## Round 2 (ready)
+## Round 2, first try (2026-12-11 16:02, LucidXR)
+
+- [H] The race did not go immersive: the game stayed on a virtual screen.
+  Cause [S]: the game rendered 5120x1440 (the window resize did not hold on
+  the single ultrawide) and the main-view test rejected that aspect.
+- [H] Pad buttons reached the game while the overlay was open (the game
+  reads Windows.Gaming.Input, not XInput).
+- Request: menu screen distance default 1.4 m.
+
+## Round 2 (ready again)
 
 Same start as round 1 (cockpit view, Free Play > Quick Event).
 
@@ -42,7 +51,9 @@ Same start as round 1 (cockpit view, Free Play > Quick Event).
    mono in the overlay and say whether that changes it (TAA and alternate
    eyes).
 7. Frame rate: smooth, or stutters?
-8. Anything else that looks wrong?
+8. With the overlay open (F10 or the pad shortcut), do pad buttons and
+   sticks still move anything in the game?
+9. Anything else that looks wrong?
 
 Note: the game now runs in a window larger than your monitor; that is
 expected.

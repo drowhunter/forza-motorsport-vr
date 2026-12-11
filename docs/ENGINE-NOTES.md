@@ -168,4 +168,27 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
   DBWIN listener that has stopped reading (some process on this PC holds
   the DBWIN buffer). The log now calls it only under a debugger; the next
   start logged normally.
+- [S] 2026-12-11 16:20: the stall was back (Streamline at 108 s instead of
+  3 s, swapchain at 131 s, window "Not Responding"), between two runs 5
+  minutes apart where the first was normal. Holder still unknown.
+- [S] Headset run 2 (LucidXR, single 5120x1440 monitor at 0,0): the game's
+  swapchain went 2560x1440 -> 5120x1440 at 30.5 s; the mod's resizes at
+  30.5, 36.5 and 38.6 s were each undone by the game, which kept
+  rendering 5120x1440 (aspect 3.56). No main view passed the aspect test,
+  so the race stayed on the virtual screen.
+- [S] With the game's resizes bent to the render size in
+  WM_WINDOWPOSCHANGING, the window stayed 3920x2880 but the swapchain
+  stayed 2560x1440 for the whole race: the game resizes its swapchain only
+  after a real window size change.
+
+## Input (2026-12-11)
+
+- [S] Controller: `Windows.Gaming.Input.Gamepad`, `.RacingWheel` and
+  `.RawGameController` appear as UTF-16 strings in the exe;
+  `RoGetActivationFactory` as a string (resolved at run time). No
+  `xinput*` import or string. Imports also include `dinput8`
+  (DirectInput8Create) and `hid`.
+- [S] The IGamepad vtable patch installs ("gamepad block: Windows.Gaming.Input
+  Gamepad readings wrapped") within a second of the overlay starting with
+  the ViGEm pad connected; the game kept running.
 

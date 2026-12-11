@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -86,6 +87,29 @@ bool g_guideOpen = false;  // the Set centre prompt is showing
 bool g_blockingInput = false;  // the game is not being given input right now
 bool g_runUnfocused = false;
 bool g_allowLargeWindow = false;  // set by SizeWindowForRender
+// The client size SizeWindowForRender wants. The game resizes its window on
+// its own schedule (to its monitor's size); each time, the render size is put
+// back afterwards (kReapplySize), so the game sees a real resize and resizes
+// its swapchain to follow. Bending its resize to the same size instead does
+// not work: without a size change the game never resizes its swapchain.
+int g_targetClientWidth = 0;
+int g_targetClientHeight = 0;
+constexpr UINT kReapplySize = WM_APP + 0x46;
+std::atomic<unsigned> g_reapplied{0};
+constexpr unsigned kMaxReapplies = 30;
+std::atomic<unsigned> g_sizeMessagesLogged{0};
+
+// The window size, frame included, for the target client size.
+bool TargetWindowSize(HWND window, int* width, int* height) {
+    if (g_targetClientWidth <= 0 || g_targetClientHeight <= 0) return false;
+    const DWORD style = static_cast<DWORD>(::GetWindowLongPtrW(window, GWL_STYLE));
+    const DWORD exStyle = static_cast<DWORD>(::GetWindowLongPtrW(window, GWL_EXSTYLE));
+    RECT rect{0, 0, g_targetClientWidth, g_targetClientHeight};
+    if (!::AdjustWindowRectEx(&rect, style, FALSE, exStyle)) return false;
+    *width = rect.right - rect.left;
+    *height = rect.bottom - rect.top;
+    return true;
+}
 
 LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     if (g_visible || g_guideOpen) {
@@ -127,6 +151,33 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
         info->ptMaxTrackSize = {16384, 16384};
         info->ptMaxSize = {16384, 16384};
         return result;
+    }
+    if (message == kReapplySize) {
+        int width = 0;
+        int height = 0;
+        RECT client{};
+        if (!::IsIconic(window) && ::GetClientRect(window, &client) &&
+            (client.right != g_targetClientWidth || client.bottom != g_targetClientHeight) &&
+            TargetWindowSize(window, &width, &height)) {
+            if (::IsZoomed(window)) ::ShowWindow(window, SW_RESTORE);
+            ::SetWindowPos(window, nullptr, 0, 0, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+            ::GetClientRect(window, &client);
+            GVR_INFO("overlay: render size put back after the game's resize (%u): client %ldx%ld",
+                     g_reapplied.load(), client.right, client.bottom);
+        }
+        return 0;
+    }
+    if (g_allowLargeWindow && message == WM_SIZE && wParam != SIZE_MINIMIZED) {
+        const int width = LOWORD(lParam);
+        const int height = HIWORD(lParam);
+        if (g_sizeMessagesLogged.fetch_add(1) < 40) {
+            GVR_INFO("overlay: WM_SIZE %d x %d (type %llu)", width, height,
+                     static_cast<unsigned long long>(wParam));
+        }
+        if ((width != g_targetClientWidth || height != g_targetClientHeight) &&
+            g_targetClientWidth > 0 && g_reapplied.fetch_add(1) < kMaxReapplies) {
+            ::PostMessageW(window, kReapplySize, 0, 0);
+        }
     }
     if (hide) {
         return ::DefWindowProcW(window, message, wParam, lParam);
@@ -175,15 +226,30 @@ void SizeWindowForRender(const DXGI_SWAP_CHAIN_DESC& desc) {
         return;  // the window is right; the swapchain follows when the game resizes
     }
     ++attempts;
-    const DWORD style = static_cast<DWORD>(::GetWindowLongPtrW(g_window, GWL_STYLE));
-    const DWORD exStyle = static_cast<DWORD>(::GetWindowLongPtrW(g_window, GWL_EXSTYLE));
-    RECT rect{0, 0, width, side};
-    if (!::AdjustWindowRectEx(&rect, style, FALSE, exStyle)) {
+    {
+        RECT before{};
+        ::GetWindowRect(g_window, &before);
+        GVR_INFO("overlay: game window at (%ld,%ld) %ldx%ld, client %ldx%ld, style 0x%08lX%s; "
+                 "render size put back %u times so far",
+                 before.left, before.top, before.right - before.left, before.bottom - before.top,
+                 client.right, client.bottom,
+                 static_cast<unsigned long>(::GetWindowLongPtrW(g_window, GWL_STYLE)),
+                 ::IsZoomed(g_window) ? ", maximised" : "", g_reapplied.load());
+    }
+    g_targetClientWidth = width;
+    g_targetClientHeight = side;
+    int windowWidth = 0;
+    int windowHeight = 0;
+    if (!TargetWindowSize(g_window, &windowWidth, &windowHeight)) {
         GVR_WARN("overlay: could not calculate the window size (error %lu)", ::GetLastError());
         return;
     }
     g_allowLargeWindow = true;
-    if (!::SetWindowPos(g_window, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
+    if (::IsZoomed(g_window)) {
+        // A maximised window snaps back to its monitor.
+        ::ShowWindow(g_window, SW_RESTORE);
+    }
+    if (!::SetWindowPos(g_window, nullptr, 0, 0, windowWidth, windowHeight,
                         SWP_NOZORDER | SWP_NOACTIVATE)) {
         GVR_WARN("overlay: could not resize the window (error %lu)", ::GetLastError());
         return;
@@ -253,6 +319,7 @@ bool Initialise(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
     g_originalWndProc = reinterpret_cast<WNDPROC>(
         ::SetWindowLongPtrW(g_window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&WndProc)));
     SizeWindowForRender(desc);
+    hooks12::InstallGamepadBlock();
     if (vr12::GetSettings().inputHook.load()) {
         hooks12::InstallInputBlock();
     } else {
@@ -1228,7 +1295,7 @@ void DrawSettingsTab(const xr12::Stats& stats) {
 // menu is.
 void DrawUiTab() {
     vr12::Settings& settings = vr12::GetSettings();
-    SliderWithInput("Menu screen distance (m)", settings.screenDistance, 2.2f, 0.8f, 6.0f, "%.2f");
+    SliderWithInput("Menu screen distance (m)", settings.screenDistance, 1.4f, 0.8f, 6.0f, "%.2f");
     SliderWithInput("Menu screen width (m)", settings.screenWidth, 3.0f, 1.0f, 8.0f, "%.2f");
     SliderWithInput("Menu size", settings.menuScale, 1.0f, 0.4f, 2.0f, "%.2f");
 
@@ -1477,6 +1544,7 @@ void RenderOverlay(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
     g_guideOpen = guiding;
     g_blockingInput = (g_visible || guiding) && vr12::GetSettings().blockInput.load();
     hooks12::SetInputBlocked(g_blockingInput);
+    hooks12::SetGamepadBlocked(g_blockingInput);
     if (!g_visible && !showStats && !guiding) {
         return;
     }

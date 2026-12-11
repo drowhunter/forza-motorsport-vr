@@ -353,7 +353,7 @@ bool LooksLikeMainView(const void* object) {
     if (!ReadFloat(object, 0x174, &aspect) || !ReadFloat(object, 0x178, &fov)) {
         return false;
     }
-    if (!(fov >= 20.0f && fov <= 170.0f) || !(aspect > 0.3f && aspect < 2.9f)) {
+    if (!(fov >= 20.0f && fov <= 170.0f) || !(aspect > 0.3f && aspect < 4.0f)) {
         return false;
     }
     const bool cubeFace = std::fabs(aspect - 1.0f) < 1e-3f && std::fabs(fov - 90.0f) < 1e-3f;

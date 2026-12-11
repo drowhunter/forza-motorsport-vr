@@ -30,7 +30,7 @@ struct Settings {
     // the chosen colour is kept for later.
     std::atomic<bool> mixedReality{false};
     // The menu screen.
-    std::atomic<float> screenDistance{2.2f};  // metres ahead of the recentre origin
+    std::atomic<float> screenDistance{1.4f};  // metres ahead of the recentre origin
     std::atomic<float> screenWidth{3.0f};     // metres
     std::atomic<bool> showStats{false};
     // Show the 3D view in the desktop window while on track (default on). Off: with the HUD

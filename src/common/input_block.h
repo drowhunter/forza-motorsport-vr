@@ -19,6 +19,12 @@ bool InstallInputBlock();
 
 void SetInputBlocked(bool blocked);
 
+// The same for Windows.Gaming.Input gamepads (what Forza Motorsport reads):
+// IGamepad::GetCurrentReading is swapped in the shared vtable once a
+// controller is connected (a background thread waits for one).
+void InstallGamepadBlock();
+void SetGamepadBlocked(bool blocked);
+
 // While one of these is alive on a thread, that thread's XInputGetState calls
 // see the real controller state.
 struct InputBlockBypass {

@@ -101,6 +101,7 @@ add_library(ForzaMotorsportVR SHARED
     src/common/vtable_hook.cpp
     src/common/import_hook.cpp
     src/common/input_block.cpp
+    src/common/gamepad_block.cpp
 )
 
 if(MSVC)
@@ -132,6 +133,7 @@ target_link_libraries(ForzaMotorsportVR PRIVATE
     d3d12
     dxguid
     xinput
+    runtimeobject
     d3dcompiler
     advapi32
     shell32

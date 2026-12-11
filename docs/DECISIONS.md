@@ -51,3 +51,18 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     larger than the monitor (WM_GETMINMAXINFO answered). Default 2880.
     Rejected: GRID Legends' window shrink (Forza would shrink its render),
     a 16:9 render (the eye used ~60% of it).
+    Amended 2026-12-11: the game resizes its window back to the monitor on
+    its own schedule (repeatedly on a single 5120x1440 monitor), so the
+    mod puts its size back after each game WM_SIZE (posted, at most 30
+    times). Rejected: bending the game's resize in WM_WINDOWPOSCHANGING to
+    the render size: with no size change the game never resized its
+    swapchain (stayed 2560x1440, xrsim run 2026-12-11 16:15).
+14. **Controller blocking through Windows.Gaming.Input.** The game reads
+    the pad through `Windows.Gaming.Input.Gamepad` (UTF-16 class names in
+    the exe; no XInput import or string). The mod swaps
+    `IGamepad::GetCurrentReading` (slot 8) in the shared vtable in
+    Windows.Gaming.Input.dll once a pad is connected, and zeroes the
+    reading while its menu is open. The mod's own reads use XInput and are
+    unaffected. Wheels (`RacingWheel`, `RawGameController`) are not blocked.
+15. **Menu screen (OSD) distance default 1.4 m** (was 2.2), at the user's
+    request.

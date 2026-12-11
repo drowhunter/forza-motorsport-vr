@@ -1,6 +1,6 @@
 # Status: ForzaMotorsportVR
 
-_Last updated: 2026-12-11 (headset round 1 answered; FOV matched; menus flat)_
+_Last updated: 2026-12-11 (round 2 part 1: no immersion on the ultrawide, pad reached the game; fixes built)_
 
 ## Where things stand
 
@@ -16,16 +16,17 @@ _Last updated: 2026-12-11 (headset round 1 answered; FOV matched; menus flat)_
 | Immersive vs virtual screen | Immersive only while the cockpit camera renders; garage and menus flat. Pause menu still immersive | [S] |
 | Immersive drop-outs | Were menu camera changes (garage FOV 53 -> 19); not seen while driving [H] | [S] |
 | FOV to match the headset | Done: cockpit widened to the headset (game caps 90.7 vertical); eye view clipped to the rendered frustum | [S] xrsim; [H] pending |
-| Input blocking while menu open | Off (XInput patch kills the game) | [S] |
+| Input blocking while menu open | Keyboard/mouse in the window procedure; pad through a Windows.Gaming.Input IGamepad vtable patch (the game does not use XInput). Hook installs [S]; blocking not yet exercised | [S] hook; [H] pending |
 | Streamline (DLSS) guides for AFW | Wrapped (slSetTag / slSetConstants / slEvaluateFeature found); layouts not yet checked | - |
 | AFW camera base matrix | Not wired for Forza | - |
-| Render size for the headset | Windowed + window resized to 2880 high, width from the headset FOV; game follows (3920x2880 on xrsim, 108 x 90.7 degrees rendered) | [S] xrsim; [H] pending |
+| Render size for the headset | Windowed + window resized to 2880 high, width from the headset FOV; game follows (3920x2880 on xrsim, 108 x 90.7 degrees rendered). On the user's single 5120x1440 monitor the game kept resizing its window back and rendered 5120x1440; the mod now puts the size back after every game resize (not yet seen working: the DBWIN stall stopped the test) | [S] partly; [H] pending |
 | HUD split, installer | Not started | - |
 
 ## What is deployed
 
 `Z:\SteamLibrary\steamapps\common\Forza Motorsport\dxgi.dll` = current
-build (camera seam on, probe off). No `forzavr.ini` (defaults). The user's
+build (camera seam on, probe off). The user's `forzavr.ini`, with
+`screen_distance` set to 1.4 (the new default). The user's
 ReShade `dxgi.dll_` is untouched. `forzavr_origin.ini` and `xrsim.log` were
 written by test runs. The game's own settings now use the **Cockpit** camera
 (Gameplay & HUD > Camera View), changed during the hunt. Since 2026-12-11
@@ -34,6 +35,11 @@ the mod has set the game to windowed with motion blur off
 `UserConfigSelections.fmvr-backup`).
 
 ## Open issues
+
+- Headset run 2 (2026-12-11 16:02): the race stayed on the virtual screen.
+  The render was 5120x1440 (aspect 3.56) and the main-view test allowed at
+  most 2.9. Now up to 4.0 (the 3 : 1 mirror is excluded by its 15 degree
+  FOV); in xrsim the race went immersive again [S].
 
 - Pause menu stays immersive (cockpit renders behind it); needs the HUD/UI
   split.
@@ -51,6 +57,8 @@ the mod has set the game to windowed with motion blur off
 
 ## Next
 
-1. [H] Headset round 2 (FOV and menus).
+1. [H] Headset round 2 again: immersion in the race, pad blocked while the
+   menu is open, render size on the ultrawide (log lines "render size put
+   back", "headset swapchain 2: WxH").
 2. [S] HUD / UI split (pause menu, HUD panel).
 3. [H] Headset round 2 also covers sharpness at the new render size.
