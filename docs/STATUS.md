@@ -28,7 +28,10 @@ _Last updated: 2026-12-11 (headset round 1 answered; FOV matched; menus flat)_
 build (camera seam on, probe off). No `forzavr.ini` (defaults). The user's
 ReShade `dxgi.dll_` is untouched. `forzavr_origin.ini` and `xrsim.log` were
 written by test runs. The game's own settings now use the **Cockpit** camera
-(Gameplay & HUD > Camera View), changed during the hunt.
+(Gameplay & HUD > Camera View), changed during the hunt. Since 2026-12-11
+the mod has set the game to windowed with motion blur off
+(`UserConfigSelections`; the user's previous file is kept as
+`UserConfigSelections.fmvr-backup`).
 
 ## Open issues
 
@@ -38,6 +41,9 @@ written by test runs. The game's own settings now use the **Cockpit** camera
   Now 2880 high (about 28 pixels per degree); TAA under alternate-eye
   stereo may still blur or alias (headset check).
 - The desktop window is larger than the monitor (it is the render).
+- A program on this PC holds the debug-output (DBWIN) buffer and stopped
+  reading: the game's own debug output then stalls it (133 s to start on
+  2026-12-11 13:32). Not the mod; the user needs to close it.
 - The game crashes at startup without the mod when Windows shows only a
   1920x1080 "WinDisc" display (ENGINE-NOTES, Game settings).
 - FOV beyond 90.7 degrees vertical (taller headsets) is cropped.
