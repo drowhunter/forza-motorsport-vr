@@ -162,3 +162,10 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
   ("WinDisc"), the game crashed at startup at exe+0x95A216 **without the
   mod** too (its own `%LOCALAPPDATA%\Temp.scratch\CrashReport.xml`). It
   started normally again once the usual monitors were back.
+- [S] 2026-12-11: every mod log line took exactly 10 s (log timestamps
+  0.000, 10.009, 20.011 ...), stalling the game's start. Cause: the log
+  also went to `OutputDebugStringA`, which waits up to 10 s per call for a
+  DBWIN listener that has stopped reading (some process on this PC holds
+  the DBWIN buffer). The log now calls it only under a debugger; the next
+  start logged normally.
+

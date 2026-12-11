@@ -131,7 +131,12 @@ void Writef(Level level, const char* format, ...) {
         std::fputs(line, stdout);
         std::fflush(stdout);
     }
-    ::OutputDebugStringA(line);
+    // Only under a debugger: without one, OutputDebugString hands the text
+    // to any DBWIN listener and waits up to 10 s per line when that listener
+    // has stopped reading (2026-12-11: every log line stalled the game 10 s).
+    if (::IsDebuggerPresent()) {
+        ::OutputDebugStringA(line);
+    }
 }
 
 std::string FormatHresult(long hr) {
