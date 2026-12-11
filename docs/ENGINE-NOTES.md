@@ -180,6 +180,9 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
   WM_WINDOWPOSCHANGING, the window stayed 3920x2880 but the swapchain
   stayed 2560x1440 for the whole race: the game resizes its swapchain only
   after a real window size change.
+- [S] Putting the size back after the game's own WM_SIZE works: xrsim run
+  2026-12-11 17:10, WM_SIZE 2560x1440 at 31.985 s, mod's 3920x2880 at
+  31.990 s, "headset swapchain 2: 3920x2880" at 32.766 s.
 
 ## Input (2026-12-11)
 

@@ -19,7 +19,7 @@ _Last updated: 2026-12-11 (round 2 part 1: no immersion on the ultrawide, pad re
 | Input blocking while menu open | Keyboard/mouse in the window procedure; pad through a Windows.Gaming.Input IGamepad vtable patch (the game does not use XInput). Hook installs [S]; blocking not yet exercised | [S] hook; [H] pending |
 | Streamline (DLSS) guides for AFW | Wrapped (slSetTag / slSetConstants / slEvaluateFeature found); layouts not yet checked | - |
 | AFW camera base matrix | Not wired for Forza | - |
-| Render size for the headset | Windowed + window resized to 2880 high, width from the headset FOV; game follows (3920x2880 on xrsim, 108 x 90.7 degrees rendered). On the user's single 5120x1440 monitor the game kept resizing its window back and rendered 5120x1440; the mod now puts the size back after every game resize (not yet seen working: the DBWIN stall stopped the test) | [S] partly; [H] pending |
+| Render size for the headset | Windowed + window resized to 2880 high, width from the headset FOV; game follows (3920x2880 on xrsim, 108 x 90.7 degrees rendered). On the user's single 5120x1440 monitor the game kept resizing its window back and rendered 5120x1440; the mod now puts the size back after every game resize: in xrsim the game reset to 2560x1440 at 32 s, the mod put it back and the swapchain followed to 3920x2880. Chosen in the overlay with a pixels-per-degree slider (10-50, effective resolution shown above it; applied 1 s after the last change) | [S] xrsim; [H] pending |
 | HUD split, installer | Not started | - |
 
 ## What is deployed

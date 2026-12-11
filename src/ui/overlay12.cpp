@@ -1099,50 +1099,81 @@ void DrawMenu(const xr12::Stats& stats, const ImVec2& display) {
     }
 }
 
-// Supersampling: the render height (the width follows the headset's field of
-// view, RenderWidthFor). Applied by resizing the game's window.
+// Supersampling, chosen as pixels per degree at the centre of the view
+// along the height (the game renders at most ~90.7 degrees vertically).
+// Stored as the render height (render_size); the width follows the
+// headset's field of view (RenderWidthFor). Applied by resizing the game's
+// window.
+namespace {
+constexpr float kDegreesPerRadian = 57.29578f;
+constexpr float kMinPpd = 10.0f;
+constexpr float kMaxPpd = 50.0f;
+
+float RenderedVerticalTan(const xr12::Stats& stats) {
+    return std::tan(std::min(stats.fovVerticalDegrees, 90.7f) * 0.5f / kDegreesPerRadian);
+}
+
+float PpdForHeight(int height, const xr12::Stats& stats) {
+    return 0.5f * static_cast<float>(height) / RenderedVerticalTan(stats) / kDegreesPerRadian;
+}
+
+int HeightForPpd(float ppd, const xr12::Stats& stats) {
+    const float height = ppd * kDegreesPerRadian * 2.0f * RenderedVerticalTan(stats);
+    return std::clamp((static_cast<int>(height + 0.5f) + 7) & ~7, 720, 8192);
+}
+}  // namespace
+
 void DrawRenderSize(const xr12::Stats& stats) {
     vr12::Settings& settings = vr12::GetSettings();
-    // Up to about 57 pixels per degree on a ~108-degree headset.
-    static const int kSizes[] = {0,    2048, 2560, 2880, 3200, 3600, 3840,
-                                 4320, 4800, 5120, 5440, 5760, 6160};
     const int current = settings.renderSize.load();
-
-    const auto label = [&](int size, char* out, size_t outSize) {
-        if (size == 0) {
-            std::snprintf(out, outSize, "Leave to the game");
-        } else if (stats.fovVerticalDegrees > 0.0f) {
-            // Pixels per degree at the centre, along the height (the game
-            // renders at most ~90.7 degrees vertically).
-            const float rad = std::min(stats.fovVerticalDegrees, 90.7f) * 0.5f / 57.29578f;
-            std::snprintf(out, outSize, "%d x %d  (%.1f pixels per degree)",
-                          RenderWidthFor(size, stats), size,
-                          0.5f * static_cast<float>(size) / std::tan(rad) / 57.29578f);
-        } else {
-            std::snprintf(out, outSize, "%d x %d", size, size);
-        }
-    };
-
-    char preview[64];
-    label(current, preview, sizeof(preview));
     ImGui::TextUnformatted("Render resolution (supersampling)");
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::BeginCombo("##rendersize", preview)) {
-        for (const int size : kSizes) {
-            char text[64];
-            label(size, text, sizeof(text));
-            if (ImGui::Selectable(text, size == current)) {
-                settings.renderSize.store(size);
-                if (size != 0) {
-                    vr12::ApplyRenderSize(size);
-                }
+
+    bool leave = current == 0;
+    if (ImGui::Checkbox("Leave the resolution to the game", &leave)) {
+        settings.renderSize.store(leave ? 0 : 2880);
+        if (!leave) vr12::ApplyRenderSize(2880);
+        vr12::SaveSettings();
+        restart::Prompt("Render resolution");
+    }
+    if (current != 0) {
+        // The slider's value is a preview until it has been left alone for
+        // a second (dragged with the mouse or stepped with the d-pad); then
+        // the size is applied and saved, with one restart prompt.
+        static float pending = 0.0f;
+        static ULONGLONG editedAt = 0;
+        const bool ppdKnown = stats.fovVerticalDegrees > 0.0f;
+        const auto heightOf = [&](float value) {
+            return ppdKnown ? HeightForPpd(value, stats)
+                            : std::clamp((static_cast<int>(value) + 7) & ~7, 720, 8192);
+        };
+        if (editedAt == 0) {
+            pending = ppdKnown ? PpdForHeight(current, stats) : static_cast<float>(current);
+        }
+        const int height = heightOf(pending);
+        if (ppdKnown) {
+            ImGui::Text("Effective resolution: %d x %d", RenderWidthFor(height, stats), height);
+        } else {
+            ImGui::Text("Effective resolution: %d high (width follows the headset)", height);
+        }
+        ImGui::SetNextItemWidth(-1.0f);
+        const bool edited =
+            ppdKnown ? ImGui::SliderFloat("##renderppd", &pending, kMinPpd, kMaxPpd,
+                                          "%.1f pixels per degree")
+                     : ImGui::SliderFloat("##renderheight", &pending, 720.0f, 8192.0f,
+                                          "%.0f pixels high");
+        const bool held = ImGui::IsItemActive();
+        if (edited || held) {
+            editedAt = ::GetTickCount64();
+        } else if (editedAt != 0 && ::GetTickCount64() - editedAt > 1000) {
+            editedAt = 0;
+            const int chosen = heightOf(pending);
+            if (chosen != current) {
+                settings.renderSize.store(chosen);
+                vr12::ApplyRenderSize(chosen);
                 vr12::SaveSettings();
-                if (size != current) {
-                    restart::Prompt("Render resolution");
-                }
+                restart::Prompt("Render resolution");
             }
         }
-        ImGui::EndCombo();
     }
     guides::Resolution upscale;
     if (guides::CurrentResolution(&upscale)) {
@@ -1165,9 +1196,8 @@ void DrawSettingsTab(const xr12::Stats& stats) {
                                : stats.immersive    ? "immersive stereo (on track)"
                                                     : "virtual screen (menus)");
     if (stats.fovHorizontalDegrees > 0.0f) {
-        ImGui::Text("Game resolution: %u x %u  (%.1f x %.1f pixels per degree)", stats.width,
-                    stats.height, static_cast<float>(stats.width) / stats.fovHorizontalDegrees,
-                    static_cast<float>(stats.height) / stats.fovVerticalDegrees);
+        ImGui::Text("Game resolution: %u x %u  (%.1f pixels per degree)", stats.width,
+                    stats.height, PpdForHeight(static_cast<int>(stats.height), stats));
     } else {
         ImGui::Text("Game resolution: %u x %u", stats.width, stats.height);
     }

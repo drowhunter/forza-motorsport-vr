@@ -64,5 +64,12 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     Windows.Gaming.Input.dll once a pad is connected, and zeroes the
     reading while its menu is open. The mod's own reads use XInput and are
     unaffected. Wheels (`RacingWheel`, `RawGameController`) are not blocked.
+16. **Render resolution chosen as pixels per degree.** The overlay slider
+    (10-50) sets pixels per degree at the view's centre along the height
+    (vertical FOV capped at the game's 90.7); the height is
+    ppd x 2 x tan(V/2) x 57.3, rounded to 8, stored as `render_size`; the
+    effective resolution (width from the headset FOV) is shown above it.
+    Applied 1 s after the last change so d-pad steps give one restart
+    prompt. Replaces the fixed-size list.
 15. **Menu screen (OSD) distance default 1.4 m** (was 2.2), at the user's
     request.
