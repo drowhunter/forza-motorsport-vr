@@ -1810,6 +1810,39 @@ bool AcquireRenderEye(RenderEye* eye) {
     return true;
 }
 
+namespace {
+XrFovf ClipFov(XrFovf fov, float tanH, float tanV) {
+    const float h = std::atan(tanH);
+    const float v = std::atan(tanV);
+    fov.angleLeft = (std::max)(fov.angleLeft, -h);
+    fov.angleRight = (std::min)(fov.angleRight, h);
+    fov.angleUp = (std::min)(fov.angleUp, v);
+    fov.angleDown = (std::max)(fov.angleDown, -v);
+    return fov;
+}
+}  // namespace
+
+void SetRenderedTangents(float tanH, float tanV) {
+    if (!(tanH > 0.05f && tanH < 20.0f && tanV > 0.05f && tanV < 20.0f)) return;
+    std::lock_guard<std::mutex> lock(g_poseMutex);
+    if (!g_appliedPending) return;
+    g_applied.tanHalfHorizontal = tanH;
+    g_applied.tanHalfVertical = tanV;
+    g_applied.fov = ClipFov(g_applied.fov, tanH, tanV);
+    g_applied.otherFov = ClipFov(g_applied.otherFov, tanH, tanV);
+    static float loggedH = 0.0f;
+    static float loggedV = 0.0f;
+    if (std::fabs(loggedH - tanH) > 1e-3f || std::fabs(loggedV - tanV) > 1e-3f) {
+        loggedH = tanH;
+        loggedV = tanV;
+        GVR_INFO("head tracker: game renders %.1f x %.1f degrees (eye asks %.1f x %.1f); "
+                 "eye view clipped to it",
+                 2.0f * std::atan(tanH) * 57.29578f, 2.0f * std::atan(tanV) * 57.29578f,
+                 2.0f * std::atan(g_published.tanHalfHorizontal) * 57.29578f,
+                 2.0f * std::atan(g_published.tanHalfVertical) * 57.29578f);
+    }
+}
+
 void SetRenderCameraBase(const float* matrix) {
     if (!afw::SupportedGame(vr12::CurrentGame().steamAppId) ||
         !vr12::GetSettings().afwEnabled.load()) return;

@@ -139,6 +139,12 @@ void LoadSettings() {
         if (std::strcmp(key, "frame_diagnostics") == 0) {
             s.frameDiagnostics.store(value != 0.0f);
         }
+        if (std::strcmp(key, "camera_cockpit_only") == 0) {
+            s.cockpitOnly.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "match_fov") == 0) {
+            s.matchFov.store(value != 0.0f);
+        }
         if (std::strcmp(key, "camera_seam") == 0) {
             s.cameraSeam.store(value != 0.0f);
         }

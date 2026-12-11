@@ -16,6 +16,7 @@
 #include "proxy/proxy.h"
 #include "hooks/dx12_hud_survey.h"
 #include "vr12_settings.h"
+#include "common/dev_hunt.h"
 #include "hooks/dx12_shader_hunter.h"
 #include "common/vtable_hook.h"
 #include "memory/dx12_camera_transform.h"
@@ -1414,6 +1415,7 @@ UINT BeforePresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
     // Developer test keys for the camera path (Debug tab).
     mem::PollCameraTransformTestKey();
     forza::Tick();
+    dev::PollHuntCommand();
 
     HudSurveyOnPresent(swapChain);
     ShaderHunterOnPresent();

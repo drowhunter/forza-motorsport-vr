@@ -59,6 +59,11 @@ struct RenderEye {
 // the next Present files it under the right eye and pose. False when there
 // is nothing fresh to render for (no headset, session not running).
 bool AcquireRenderEye(RenderEye* eye);
+// The frustum the game actually rendered the acquired eye with, when it is
+// not the one asked for (Forza renders its own field of view). The eye's
+// submitted field of view is clipped to it and the crop computed from it, so
+// the picture is never stretched.
+void SetRenderedTangents(float tanHalfHorizontal, float tanHalfVertical);
 void SetRenderCameraBase(const float* matrix);
 void SetRenderClipPlanes(float nearPlane, float farPlane);
 void SealAfwFrame();

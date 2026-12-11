@@ -1,6 +1,6 @@
 # Status: ForzaMotorsportVR
 
-_Last updated: 2026-12-10 (camera seam found and proven on the monitor and in xrsim)_
+_Last updated: 2026-12-11 (headset round 1 answered; FOV matched; menus flat)_
 
 ## Where things stand
 
@@ -12,10 +12,10 @@ _Last updated: 2026-12-10 (camera seam found and proven on the monitor and in xr
 | OpenXR session | Starts on xrsim; session runs | [S] |
 | Camera seam (CPresentationCamera slot 40) | **Working**: head pose moves the 3D view, all directions right | [S] screenshots + xrsim |
 | Stereo eyes | Two eyes at +-3.5 cm in xrsim dumps, alternate-eye | [S] xrsim dump; depth [H] |
-| Picture in a real headset | Not tried | [H] |
-| Immersive vs virtual screen | Immersive whenever a main 3D view exists, **menus included** (garage camera) | [S] |
-| Immersive drop-outs | Seen several times for ~9.5 s each; diagnostic logging added, cause unknown | [S] |
-| FOV to match the headset | Not done: game renders its own 16:9 FOV, cropped into the eye | [S] |
+| Picture in a real headset | Round 1: tracking, directions, stereo, recentre OK; picture warped (FOV) | [H] |
+| Immersive vs virtual screen | Immersive only while the cockpit camera renders; garage and menus flat. Pause menu still immersive | [S] |
+| Immersive drop-outs | Were menu camera changes (garage FOV 53 -> 19); not seen while driving [H] | [S] |
+| FOV to match the headset | Done: cockpit widened to the headset (game caps 90.7 vertical); eye view clipped to the rendered frustum | [S] xrsim; [H] pending |
 | Input blocking while menu open | Off (XInput patch kills the game) | [S] |
 | Streamline (DLSS) guides for AFW | Wrapped (slSetTag / slSetConstants / slEvaluateFeature found); layouts not yet checked | - |
 | AFW camera base matrix | Not wired for Forza | - |
@@ -31,14 +31,16 @@ written by test runs. The game's own settings now use the **Cockpit** camera
 
 ## Open issues
 
-- Menus go immersive (the garage camera passes the main-view test).
-- Immersive drop-outs of ~9.5 s (see the new log line "last main view ...").
-- FOV: writing `+0x178` has no effect; find where the projection is built,
-  or use the game's own Custom Camera FOV.
+- Pause menu stays immersive (cockpit renders behind it); needs the HUD/UI
+  split.
+- The game renders 16:9 at ~122 x 91 degrees: only ~60% of the width is
+  used by the eye. A squarer render size would put the pixels where the
+  headset needs them.
+- FOV beyond 90.7 degrees vertical (taller headsets) is cropped.
 - AFW: `xr12::SetRenderCameraBase` expects Legends' convention; not called.
 
 ## Next
 
-1. [H] First headset test (HEADSET-TESTS round 1).
-2. [S] Race / menu flag for immersive switching; drop-out cause.
-3. [S] FOV seam.
+1. [H] Headset round 2 (FOV and menus).
+2. [S] HUD / UI split (pause menu, HUD panel).
+3. [S] Render size / aspect for the headset.

@@ -28,3 +28,15 @@ importing the skill's `camfind` modules directly.
 Take a screenshot after each step; the cursor position in Home is remembered
 between visits. In-race pad: Start pauses, Back toggles pit assist, Y is
 rewind (B cancels). Camera view is set in Settings > Gameplay & HUD > Camera.
+
+## Value hunt (no Cheat Engine)
+
+With `dev_keys = 1` the mod reads `fmvr_hunt.cmd` in the game folder
+(`src/common/dev_hunt.h`): `scan`, `next`, `list`, `poke`, `set`, `watch`,
+`owner`. `hunt.sh "<command>"` runs one and prints the result;
+`poketest.py <value> a-b ...` pokes candidate ranges while taking screenshots.
+`fovslider.sh left|right N` moves the Cockpit Camera FOV slider from a race
+(pause > Settings > Gameplay & HUD) and saves. `route.sh` launches and drives
+to a standing start. `trial.sh` (used by route.sh) lives with the scratch
+scripts: copy the build, write `forzavr.ini`, launch with `vrmod.py game
+launch`.

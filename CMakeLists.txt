@@ -70,6 +70,7 @@ add_library(ForzaMotorsportVR SHARED
     src/hooks/dx12_hud_survey.cpp
     src/hooks/dx12_shader_hunter.cpp
     src/hooks/forza_camera_hook.cpp
+    src/hooks/forza_fov.cpp
     src/memory/dx12_camera_transform.cpp
 
     src/openxr/xr_head_tracker.cpp
@@ -93,6 +94,7 @@ add_library(ForzaMotorsportVR SHARED
     src/common/recenter_origin.cpp
     src/common/rtti.cpp
     src/common/crash_log.cpp
+    src/common/dev_hunt.cpp
     src/common/util/log.cpp
     src/common/util/paths.cpp
     src/common/sigscan.cpp

@@ -30,3 +30,15 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
    open needs another way (rejected for now: patching XInput).
 9. **Main view by the camera's own aspect / FOV fields**, not by object
    identity: objects are reused between menu and race.
+10. **Eye view clipped to what the game rendered.** The head tracker takes
+    the frame's real tangents from the projection (`SetRenderedTangents`)
+    and never claims a wider FOV than was rendered: black borders instead of
+    a stretched picture.
+11. **FOV widened through CCamDriver +0x230**, found by an in-process value
+    hunt, object captured by vtable stubs that record `this` (allocated
+    code, no game code changed). The game's +7 degree offset is learned once
+    while unwidened; the game's own value is restored when leaving the
+    cockpit. Rejected: writing the CPresentationCamera FOV / projection
+    (outputs), the game's slider (max 65).
+12. **Immersive only while CCamDriver is rendered** (`camera_cockpit_only`),
+    so the garage and menus stay on the virtual screen.

@@ -81,8 +81,8 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
 - The **same object** is the main view in the menus and in the race (garage
   camera 1.778 / 53). Owner at `+0x008` is the one `CPresentation`; `+0x2F0`
   points at a `CarPresentation` in both. No race / menu flag found yet. [S]
-- Writing `+0x178` does not change the picture: the projection is built
-  elsewhere (not through slots 42/43 for the main view). [S]
+- Writing `+0x178`, or the projection blocks `+0x60` / `+0xA0`, does not
+  change the picture: they are outputs. [S] screenshot diff
 - The main view's slot 40 runs once per frame (60/s at 60 fps). [S]
 - Cockpit look of the game itself is not used.
 
@@ -102,3 +102,34 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
 - Menus take the keyboard with scan codes; the race takes the virtual pad
   once it has been used (keyboard then ignored). Route: `tools/automation`.
 - Windows Firewall asks about the game on first launch; leave it to the user.
+
+## Field of view (2026-12-11)
+
+- The cockpit renders a symmetric frustum: vertical = Cockpit Camera FOV
+  slider + 7 degrees (slider 65 -> 72.0, 60 -> 67.0), horizontal from 16:9.
+  [S] projection read at slot 40
+- `Camera::CCamDriver` (the cockpit camera, RTTI) `+0x230` = the slider's
+  value in radians. Not rewritten by the game; one write sticks and the next
+  frame renders it + 7 degrees (1.4 rad -> 87.2 degrees). [S] in-process value
+  hunt (`dev_hunt`), screenshot
+- `CCamDriver +0x180` = this frame's value (setting + 7 degrees), recomputed
+  every frame (flips between the two within each frame). `ForzaMultiCam
+  +0x340` is a per-frame copy of it. Poking either in a tight loop widens the
+  picture; a single write is overwritten. [S]
+- The game caps the rendered vertical FOV at about 90.7 degrees, whatever the
+  setting. [S] base 103 degrees -> renders 90.7
+- The Cockpit Camera FOV slider tops out at 65 (72 rendered).
+- Other copies of the FOV in degrees (camera position, fov, 1.778, 0.1,
+  65504 structs) are outputs: poking them does nothing. [S]
+- `CCamDriver` is live only on track: its value matches the rendered
+  projection exactly when the cockpit is drawn. The garage / menu cameras use
+  the same CPresentationCamera but no CCamDriver. [S] log of the switching
+- The pause menu keeps rendering the cockpit behind it. [S]
+
+## Headset run 1 (LucidXR, 2026-12-11)
+
+- Eye FOV: left -51.2 right 43.2 up 45 down -45 degrees (both eyes mirrored).
+- The crop assumed the game rendered the headset's 90 degrees vertical; it
+  rendered 72: picture stretched 1.38x, "warped / rotates when looking
+  around". Fixed by clipping the eye's FOV to the rendered frustum and then
+  widening the game's FOV. [H] reported, [S] cause from the log

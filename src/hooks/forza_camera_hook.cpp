@@ -13,6 +13,7 @@
 #include "common/xr_math.h"
 #include "memory/dx12_camera_transform.h"
 #include "openxr/xr_head_tracker.h"
+#include "hooks/forza_fov.h"
 #include "vr12_settings.h"
 
 namespace fmvr::forza {
@@ -387,11 +388,16 @@ void Rigid(const XrQuaternionf& q, const float* t, float* h, float* inverse) {
 // The pose for the frame being built (right-handed, OpenXR): one eye of the
 // headset on track, with the held developer test pose on top. False when
 // there is nothing to apply.
+thread_local bool g_trackedThisCall = false;
+thread_local float g_eyeTanV = 0.0f;
+
 bool SeamPose(XrPosef* pose) {
     using namespace xrmath;
     const unsigned keys = mem::CameraTestKeys();
     xr12::RenderEye eye;
     const bool tracked = g_immersive.load() && xr12::AcquireRenderEye(&eye);
+    g_trackedThisCall = tracked;
+    g_eyeTanV = tracked ? eye.tanHalfVertical : 0.0f;
     if (tracked) {
         *pose = eye.pose;
     } else {
@@ -433,36 +439,52 @@ void ApplySeam(const float* view, float* out) {
     float hInverse[16];
     Rigid(q, t, h, hInverse);
     Multiply4(view, hInverse, out);
+    if (g_trackedThisCall) {
+        float m00 = 0.0f;
+        float m11 = 0.0f;
+        if (ReadFloat(g_mainView.load(), 0x60, &m00) && ReadFloat(g_mainView.load(), 0x74, &m11) &&
+            m00 > 0.0f && m11 > 0.0f) {
+            xr12::SetRenderedTangents(1.0f / m00, 1.0f / m11);
+            fov::Adjust(g_eyeTanV, 1.0f / m11);
+        }
+    }
     if (!g_poseLogged.exchange(true)) {
         GVR_INFO("camera: head pose applied to the main view");
     }
 }
 
-// Developer experiment: while Page Up is held, the main view's field of view
-// field (+0x178) is set to 100 degrees, to see whether the game rebuilds its
-// projection from it every frame. Restored on release.
+// Developer experiment: while Page Up is held, the main view's projection
+// blocks (+0x60 and +0xA0) get 30% smaller scale factors (a wider view), to
+// see whether the renderer reads them after slot 40. Not restored: the game
+// rewrites them every frame if they are only a copy.
 void FovExperiment(void* main) {
-    static float saved = 0.0f;
     static bool active = false;
     const bool down = vr12::GetSettings().devKeys.load() &&
                       (::GetAsyncKeyState(VK_PRIOR) & 0x8000) != 0;
-    auto* fov = reinterpret_cast<float*>(static_cast<uint8_t*>(main) + 0x178);
-    if (down && !active) {
-        saved = *fov;
-        active = true;
-        GVR_INFO("camera: FOV experiment on (%.1f -> 100)", saved);
+    if (down != active) {
+        active = down;
+        GVR_INFO("camera: projection experiment %s", down ? "on" : "off");
     }
-    if (active) {
-        if (down) {
-            *fov = 100.0f;
-        } else {
-            *fov = saved;
-            active = false;
-            GVR_INFO("camera: FOV experiment off (restored %.1f)", saved);
+    if (!down) {
+        return;
+    }
+    auto* bytes = static_cast<uint8_t*>(main);
+    for (const size_t block : {size_t{0x60}, size_t{0xA0}}) {
+        auto* m = reinterpret_cast<float*>(bytes + block);
+        // Only while the block still holds the game's own values (one shrink
+        // per game write).
+        static thread_local float last[2][2] = {};
+        float* seen = last[block == 0x60 ? 0 : 1];
+        if (m[0] != seen[0] || m[5] != seen[1]) {
+            m[0] *= 0.7f;
+            m[5] *= 0.7f;
+            seen[0] = m[0];
+            seen[1] = m[5];
         }
     }
 }
 
+std::atomic<ULONGLONG> g_cockpitSeen{0};
 std::atomic<unsigned> g_mainRejected{0};
 std::atomic<float> g_rejectedAspect{0.0f};
 std::atomic<float> g_rejectedFov{0.0f};
@@ -493,6 +515,12 @@ bool OnSeamCall(void* self, const float* matrix, float* scratch) {
         DumpObject(self);
     }
     g_mainSeen.store(::GetTickCount64());
+    {
+        float m11 = 0.0f;
+        if (ReadFloat(self, 0x74, &m11) && m11 > 0.0f && fov::CockpitRendered(1.0f / m11)) {
+            g_cockpitSeen.store(::GetTickCount64());
+        }
+    }
     FovExperiment(self);
     float view[16];
     if (!SafeCopyMatrix(matrix, view)) {
@@ -615,6 +643,7 @@ DWORD WINAPI CensusThread(LPVOID parameter) {
     // Off the start-up path: the scans read tens of megabytes of .rdata.
     const int level = static_cast<int>(reinterpret_cast<intptr_t>(parameter));
     InstallProbe(level);
+    fov::Install();
     g_active.store(g_hooks[0].installed() && g_seamEnabled);
     GVR_INFO("camera: seam %s", g_active.load() ? "installed (CPresentationCamera slot 40)"
                                                  : "NOT installed -- virtual screen only");
@@ -655,11 +684,15 @@ void Tick() {
     if (!g_active.load()) {
         return;
     }
-    const ULONGLONG seen = g_mainSeen.load();
+    // Immersive only while the cockpit camera is rendered; the garage and the
+    // menus have a 3D main view too. Without the cockpit camera (not found
+    // by RTTI, camera_cockpit_only = 0) any main view counts.
+    const bool cockpitOnly = vr12::GetSettings().cockpitOnly.load() && fov::Available();
+    const ULONGLONG seen = cockpitOnly ? g_cockpitSeen.load() : g_mainSeen.load();
     const bool immersive = seen != 0 && ::GetTickCount64() - seen <= kImmersiveTimeoutMs;
     if (immersive != g_immersive.exchange(immersive)) {
         GVR_INFO("camera: %s", immersive ? "main 3D view live -> immersive (head tracked)"
-                                         : "no main 3D view -> virtual screen");
+                                         : cockpitOnly ? "cockpit camera not rendered -> virtual screen" : "no main 3D view -> virtual screen");
         const unsigned rejected = g_mainRejected.exchange(0);
         if (!immersive) {
             GVR_INFO("camera: last main view %p seen %llu ms ago; %u later calls failed the test "
@@ -669,6 +702,7 @@ void Tick() {
                      GameIsForeground() ? "in front" : "NOT in front");
         }
         xr12::SetImmersive(immersive);
+        if (!immersive) fov::Release();
     }
 }
 

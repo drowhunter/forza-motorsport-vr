@@ -2,7 +2,7 @@
 
 One round at a time; yes / no answers.
 
-## Round 1 (ready)
+## Round 1 (2026-12-11, LucidXR)
 
 Start the game normally (dxgi.dll is in the game folder). Cockpit view is
 already selected in the game's settings. Free Play > Quick Event, any car.
@@ -17,5 +17,25 @@ already selected in the game's settings. Free Play > Quick Event, any car.
    (Known: menus currently follow the head.)
 7. Does the picture ever drop back to a flat screen for ~10 s while driving?
 8. Does the overlay menu (F10) open, and does the game stay running?
+
+Answers: 1 something off, car warps / rotates looking left-right, picture
+strange; 2 yes; 3 yes; 4 yes but warped; 5 yes; 6 flat but often becomes very
+large and follows the head; 7 not while driving; 8 yes. Cause of 1, 4: FOV
+mismatch (game 72 degrees vertical, headset 90). Cause of 6: garage camera
+taken as the cockpit.
+
+## Round 2 (ready)
+
+Same start as round 1 (cockpit view, Free Play > Quick Event).
+
+1. On track, does the world now keep its shape when you look around (no
+   warping, no stretching)?
+2. Does the cockpit look the right size (steering wheel, your hands)?
+3. Is the picture filled to the edges of the lenses, or are there black
+   borders? Where?
+4. In the garage / main menus, is the picture a flat screen that stays put?
+5. In the pause menu during a race, what do you see? (Known: still head
+   tracked.)
+6. Anything else that looks wrong?
 
 Afterwards, please send `forzavr.log` from the game folder.

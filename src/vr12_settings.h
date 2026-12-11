@@ -72,6 +72,10 @@ struct Settings {
     std::atomic<int> cameraProbe{0};
     // Head pose composed into the main view (CPresentationCamera slot 40).
     std::atomic<bool> cameraSeam{true};
+    // Widen the cockpit camera's field of view to the headset's (hooks/forza_fov.h).
+    std::atomic<bool> matchFov{true};
+    // Head tracking only while the cockpit camera is rendered (not garage / menus).
+    std::atomic<bool> cockpitOnly{true};
     // Wrap the game's Streamline (DLSS) calls for AFW (read at start-up).
     std::atomic<bool> dlssGuides{true};
     // Bisection switches for start-up problems (read at start-up): skip the
