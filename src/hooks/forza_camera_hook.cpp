@@ -680,16 +680,87 @@ bool GameIsForeground() {
 }
 }  // namespace
 
+// Pause: the game keeps rendering the cockpit behind its pause menu. What
+// tells the two apart (docs/ENGINE-NOTES.md, Pause): the main view's
+// CPresentation (pointer at +0x8) holds a pointer at +0x4A8 only while the
+// game is paused.
+constexpr size_t kPresentationOffset = 0x8;
+constexpr size_t kPausedOffset = 0x4A8;
+constexpr ULONGLONG kPausedAfterMs = 250;
+
+bool GamePaused() {
+    const auto* view = static_cast<const uint8_t*>(g_mainView.load());
+    if (view == nullptr) return false;
+    const void* marker = nullptr;
+    __try {
+        const auto* presentation = *reinterpret_cast<const uint8_t* const*>(view + kPresentationOffset);
+        if (presentation == nullptr) return false;
+        marker = *reinterpret_cast<const void* const*>(presentation + kPausedOffset);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    static const void* logged = reinterpret_cast<const void*>(1);
+    static int logs = 0;
+    if (marker != logged && logs < 200) {
+        ++logs;
+        logged = marker;
+        HMODULE module = nullptr;
+        wchar_t name[MAX_PATH] = L"?";
+        if (marker != nullptr &&
+            ::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                     GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                 static_cast<LPCWSTR>(marker), &module)) {
+            ::GetModuleFileNameW(module, name, MAX_PATH);
+        }
+        GVR_INFO("camera: pause marker %p (%ls)", marker, marker ? name : L"-");
+    }
+    // The field briefly holds other values during a race (12 and 49 ms seen),
+    // so it has to stay set for a while.
+    static ULONGLONG setSince = 0;
+    const ULONGLONG now = ::GetTickCount64();
+    if (marker == nullptr) {
+        setSince = 0;
+        return false;
+    }
+    if (setSince == 0) setSince = now;
+    return now - setSince >= kPausedAfterMs;
+}
+
 void Tick() {
     if (!g_active.load()) {
         return;
+    }
+    {
+        // Developer: F12 dumps the main view object (pause-state hunt).
+        static bool down = false;
+        const bool now = vr12::GetSettings().devKeys.load() && (::GetAsyncKeyState(VK_F12) & 0x8000);
+        if (now && !down && g_mainView.load() != nullptr) {
+            const auto* view = static_cast<const uint8_t*>(g_mainView.load());
+            DumpObject(view);
+            for (const size_t at : {size_t{0x8}, size_t{0x2F0}}) {
+                const uint8_t* owner = nullptr;
+                __try {
+                    owner = *reinterpret_cast<const uint8_t* const*>(view + at);
+                } __except (EXCEPTION_EXECUTE_HANDLER) {
+                }
+                if (owner != nullptr) {
+                    DumpObject(owner);
+                    DumpObject(owner + 0x400);
+                    DumpObject(owner + 0x800);
+                    DumpObject(owner + 0xC00);
+                }
+            }
+        }
+        down = now;
     }
     // Immersive only while the cockpit camera is rendered; the garage and the
     // menus have a 3D main view too. Without the cockpit camera (not found
     // by RTTI, camera_cockpit_only = 0) any main view counts.
     const bool cockpitOnly = vr12::GetSettings().cockpitOnly.load() && fov::Available();
     const ULONGLONG seen = cockpitOnly ? g_cockpitSeen.load() : g_mainSeen.load();
-    const bool immersive = seen != 0 && ::GetTickCount64() - seen <= kImmersiveTimeoutMs;
+    const bool live = seen != 0 && ::GetTickCount64() - seen <= kImmersiveTimeoutMs;
+    const bool paused = live && vr12::GetSettings().pauseScreen.load() && GamePaused();
+    const bool immersive = live && !paused;
     if (immersive != g_immersive.exchange(immersive)) {
         GVR_INFO("camera: %s", immersive ? "main 3D view live -> immersive (head tracked)"
                                          : cockpitOnly ? "cockpit camera not rendered -> virtual screen" : "no main 3D view -> virtual screen");

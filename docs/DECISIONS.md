@@ -102,3 +102,14 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     `EnumDisplayMonitors` and the DXGI output description had no effect
     on the size and are left real (mask bits 1, 2, 32, 8).
 
+20. **Pause menu by a presentation field** (`pause_screen = 1`): the main
+    view's CPresentation +0x4A8 is set only while paused; set for 250 ms
+    means the game is shown on the virtual screen. Rejected: a frozen view
+    matrix (also true on the grid). Accepted risk: an offset, not a
+    signature; a game update can break it, then the pause menu is simply
+    immersive again.
+
+21. **The overlay reads all XInput slots itself** (ImGui's gamepad code
+    compiled out with `IMGUI_IMPL_WIN32_DISABLE_GAMEPAD`), and the mod's
+    hotkeys never reach DefWindowProc as system keys (F10 menu loop).
+

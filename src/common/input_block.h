@@ -27,6 +27,9 @@ void SetInputBlocked(bool blocked);
 // the game's controller lists and their GetCurrentReading (vtable hooks).
 void OnGameActivationFactory(const wchar_t* runtimeClass, IUnknown* factory);
 void SetGamepadBlocked(bool blocked);
+// Asks the game's controller statics for their lists, so controllers the
+// game learned of through events get their readings wrapped too.
+void RefreshGamepadHooks();
 
 // Called for every GetProcAddress the game's executable makes (through its
 // import table, redirected at start-up). Logs controller-related lookups,

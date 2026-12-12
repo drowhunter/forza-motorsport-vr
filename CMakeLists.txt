@@ -118,6 +118,7 @@ target_include_directories(ForzaMotorsportVR PRIVATE
 )
 
 target_compile_definitions(ForzaMotorsportVR PRIVATE
+    IMGUI_IMPL_WIN32_DISABLE_GAMEPAD
     WIN32_LEAN_AND_MEAN
     NOMINMAX
     UNICODE

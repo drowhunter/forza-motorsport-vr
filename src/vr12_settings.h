@@ -76,6 +76,9 @@ struct Settings {
     std::atomic<bool> matchFov{true};
     // Head tracking only while the cockpit camera is rendered (not garage / menus).
     std::atomic<bool> cockpitOnly{true};
+    // pause_screen (read only): the pause menu goes to the virtual screen
+    // instead of the head-tracked view.
+    std::atomic<bool> pauseScreen{true};
     // Wrap the game's Streamline (DLSS) calls for AFW (read at start-up).
     std::atomic<bool> dlssGuides{true};
     // Bisection switches for start-up problems (read at start-up): skip the
@@ -85,6 +88,9 @@ struct Settings {
     // Inline patch of xinput1_4!XInputGetState for input blocking. Off: the
     // game exits within seconds of it (docs/ENGINE-NOTES.md, "Tamper checks").
     std::atomic<bool> inputHook{false};
+    // Test only (pad_block_test, not saved): the game's controllers read as
+    // idle all the time, to prove the block in xrsim.
+    std::atomic<bool> padBlockTest{false};
     // Substitute the render size in the swapchain's ResizeBuffers.
     std::atomic<bool> resizeHook{false};
     // Report the render size as the monitor's size to the game.

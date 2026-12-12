@@ -193,6 +193,12 @@ using PFN_List = HRESULT(STDMETHODCALLTYPE*)(void*, collections::IVectorView<T*>
 VTableHook g_gamepadList;
 VTableHook g_rawList;
 VTableHook g_wheelList;
+// The game's statics, kept so the mod can ask for the controller lists
+// itself: the game learns of controllers through the Added events and does
+// not always ask for the lists, so their readings would stay unwrapped.
+ComPtr<IUnknown> g_gamepadStatics;
+ComPtr<IUnknown> g_rawStatics;
+ComPtr<IUnknown> g_wheelStatics;
 
 template <typename Interface, typename Runtime>
 void HookEach(collections::IVectorView<Runtime*>* list, void (*hook)(Interface*)) {
@@ -226,7 +232,8 @@ HRESULT STDMETHODCALLTYPE WheelListDetour(void* self,
 }
 
 template <typename Statics>
-void HookList(IUnknown* factory, VTableHook* hook, void* detour, const char* what) {
+void HookList(IUnknown* factory, VTableHook* hook, void* detour, const char* what,
+              ComPtr<IUnknown>* keep) {
     std::lock_guard<std::mutex> lock(g_hookMutex);
     if (hook->installed()) return;
     ComPtr<Statics> statics;
@@ -234,6 +241,7 @@ void HookList(IUnknown* factory, VTableHook* hook, void* detour, const char* wha
         GVR_WARN("gamepad block: the game's %s factory has no statics interface", what);
         return;
     }
+    statics.As(keep);
     if (hook->Install(statics.Get(), kListSlot, detour)) {
         GVR_INFO("gamepad block: watching the game's %s list", what);
     }
@@ -245,15 +253,43 @@ void OnGameActivationFactory(const wchar_t* runtimeClass, IUnknown* factory) {
     if (runtimeClass == nullptr || factory == nullptr) return;
     if (std::wcscmp(runtimeClass, RuntimeClass_Windows_Gaming_Input_Gamepad) == 0) {
         HookList<wgi::IGamepadStatics>(factory, &g_gamepadList,
-                                       reinterpret_cast<void*>(&GamepadListDetour), "Gamepad");
+                                       reinterpret_cast<void*>(&GamepadListDetour), "Gamepad",
+                                       &g_gamepadStatics);
     } else if (std::wcscmp(runtimeClass, RuntimeClass_Windows_Gaming_Input_RawGameController) ==
                0) {
         HookList<wgi::IRawGameControllerStatics>(
-            factory, &g_rawList, reinterpret_cast<void*>(&RawListDetour), "RawGameController");
+            factory, &g_rawList, reinterpret_cast<void*>(&RawListDetour), "RawGameController",
+            &g_rawStatics);
     } else if (std::wcscmp(runtimeClass, RuntimeClass_Windows_Gaming_Input_RacingWheel) == 0) {
         HookList<wgi::IRacingWheelStatics>(factory, &g_wheelList,
                                            reinterpret_cast<void*>(&WheelListDetour),
-                                           "RacingWheel");
+                                           "RacingWheel", &g_wheelStatics);
+    }
+}
+
+void RefreshGamepadHooks() {
+    // Through the list getters, so the detours above hook what they return.
+    ComPtr<IUnknown> padStatics, rawStatics, wheelStatics;
+    {
+        std::lock_guard<std::mutex> lock(g_hookMutex);
+        padStatics = g_gamepadStatics;
+        rawStatics = g_rawStatics;
+        wheelStatics = g_wheelStatics;
+    }
+    ComPtr<wgi::IGamepadStatics> pads;
+    if (padStatics != nullptr && SUCCEEDED(padStatics.As(&pads))) {
+        ComPtr<collections::IVectorView<wgi::Gamepad*>> list;
+        pads->get_Gamepads(&list);
+    }
+    ComPtr<wgi::IRawGameControllerStatics> raws;
+    if (rawStatics != nullptr && SUCCEEDED(rawStatics.As(&raws))) {
+        ComPtr<collections::IVectorView<wgi::RawGameController*>> list;
+        raws->get_RawGameControllers(&list);
+    }
+    ComPtr<wgi::IRacingWheelStatics> wheels;
+    if (wheelStatics != nullptr && SUCCEEDED(wheelStatics.As(&wheels))) {
+        ComPtr<collections::IVectorView<wgi::RacingWheel*>> list;
+        wheels->get_RacingWheels(&list);
     }
 }
 

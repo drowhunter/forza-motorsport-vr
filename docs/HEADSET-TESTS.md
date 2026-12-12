@@ -59,3 +59,22 @@ Note: the game now runs in a window larger than your monitor; that is
 expected.
 
 Afterwards, please send `forzavr.log` from the game folder.
+
+## Round 3 (2026-12-12, after headset run 5)
+
+Only one controller connected. Cockpit view, Free Play > Quick Event.
+
+1. Open the overlay (F10 or the pad shortcut). Does the D-pad move the
+   highlight, A change things, and LB / RB change tab?
+2. With the overlay open, does anything you press on the pad reach the
+   game (camera change on RB, throttle, steering)?
+3. Pause during a race (Start). Is the pause menu a flat screen in front of
+   you that stays put when you turn your head? Resume: back to the
+   head-tracked cockpit?
+4. With DLSS on in the game's video options and Render mode "Alternate
+   eye", is the AFW (PureDark) checkbox available? If you turn it on, how
+   does it look and feel?
+5. Is the picture sharp at your pixels-per-degree setting?
+6. Did the game ever freeze when you pressed F10?
+
+Afterwards, please send `forzavr.log` from the game folder.

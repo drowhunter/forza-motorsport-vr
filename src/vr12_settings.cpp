@@ -147,6 +147,12 @@ void LoadSettings() {
         if (std::strcmp(key, "resize_hook") == 0) {
             s.resizeHook.store(value != 0.0f);
         }
+        if (std::strcmp(key, "pause_screen") == 0) {
+            s.pauseScreen.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "pad_block_test") == 0) {
+            s.padBlockTest.store(value != 0.0f);
+        }
         if (std::strcmp(key, "input_hook") == 0) {
             s.inputHook.store(value != 0.0f);
         }

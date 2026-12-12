@@ -156,6 +156,8 @@ void KeepDesktopWindowSize(HWND window) {
     GVR_INFO("virtual window: desktop window %dx%d", width, height);
 }
 
+bool IsModHotkey(int vk);
+
 LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     if (g_visible || g_guideOpen) {
         LPARAM forImGui = lParam;
@@ -281,7 +283,17 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
             ::PostMessageW(window, kReapplySize, 0, 0);
         }
     }
+    // F10 is a system key: the default handling of its WM_SYSKEYUP enters the
+    // window-menu loop, which holds the game's window thread (and with it the
+    // game's frames) until another key ends it. The mod's own hotkeys never
+    // reach the game or the default handling.
+    const bool systemKey = message == WM_SYSKEYDOWN || message == WM_SYSKEYUP ||
+                           message == WM_SYSCHAR;
+    if (systemKey && (wParam == VK_F10 || IsModHotkey(static_cast<int>(wParam)))) {
+        return 0;
+    }
     if (hide) {
+        if (systemKey && (wParam == VK_MENU || wParam == VK_F10)) return 0;
         return ::DefWindowProcW(window, message, wParam, lParam);
     }
     return ::CallWindowProcW(g_originalWndProc, window, message, wParam, lParam);
@@ -511,6 +523,15 @@ Hotkey* Hotkeys() {
         {"Save a picture of the 3D view", &s.keyPicture, VK_F9, false},
     };
     return keys;
+}
+
+bool IsModHotkey(int vk) {
+    if (vk == 0) return false;
+    const Hotkey* keys = Hotkeys();
+    for (int i = 0; i < kHotkeyCount; ++i) {
+        if (keys[i].key->load() == vk) return true;
+    }
+    return false;
 }
 
 // Index of the hotkey waiting for a key press on the Hotkeys tab, or -1.
@@ -1104,6 +1125,62 @@ void DrawHotkeysTab() {
     }
 }
 
+// The ImGui Win32 backend reads only XInput slot 0 and re-checks it only on
+// WM_DEVICECHANGE (compiled out: IMGUI_IMPL_WIN32_DISABLE_GAMEPAD). The menu
+// reads every slot instead, so the pad in use works whichever slot it has.
+void FeedGamepad(ImGuiIO& io) {
+    XINPUT_GAMEPAD pad{};
+    bool any = false;
+    const auto stronger = [](SHORT a, SHORT b) { return std::abs(int(b)) > std::abs(int(a)) ? b : a; };
+    for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
+        XINPUT_STATE state{};
+        if (::XInputGetState(slot, &state) != ERROR_SUCCESS) continue;
+        any = true;
+        const XINPUT_GAMEPAD& g = state.Gamepad;
+        pad.wButtons |= g.wButtons;
+        pad.bLeftTrigger = std::max(pad.bLeftTrigger, g.bLeftTrigger);
+        pad.bRightTrigger = std::max(pad.bRightTrigger, g.bRightTrigger);
+        pad.sThumbLX = stronger(pad.sThumbLX, g.sThumbLX);
+        pad.sThumbLY = stronger(pad.sThumbLY, g.sThumbLY);
+        pad.sThumbRX = stronger(pad.sThumbRX, g.sThumbRX);
+        pad.sThumbRY = stronger(pad.sThumbRY, g.sThumbRY);
+    }
+    io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+    if (!any) return;
+    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    const auto button = [&](ImGuiKey key, WORD bit) { io.AddKeyEvent(key, (pad.wButtons & bit) != 0); };
+    const auto analog = [&](ImGuiKey key, int value, int v0, int v1) {
+        float v = float(value - v0) / float(v1 - v0);
+        v = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+        io.AddKeyAnalogEvent(key, v > 0.10f, v);
+    };
+    button(ImGuiKey_GamepadStart, XINPUT_GAMEPAD_START);
+    button(ImGuiKey_GamepadBack, XINPUT_GAMEPAD_BACK);
+    button(ImGuiKey_GamepadFaceLeft, XINPUT_GAMEPAD_X);
+    button(ImGuiKey_GamepadFaceRight, XINPUT_GAMEPAD_B);
+    button(ImGuiKey_GamepadFaceUp, XINPUT_GAMEPAD_Y);
+    button(ImGuiKey_GamepadFaceDown, XINPUT_GAMEPAD_A);
+    button(ImGuiKey_GamepadDpadLeft, XINPUT_GAMEPAD_DPAD_LEFT);
+    button(ImGuiKey_GamepadDpadRight, XINPUT_GAMEPAD_DPAD_RIGHT);
+    button(ImGuiKey_GamepadDpadUp, XINPUT_GAMEPAD_DPAD_UP);
+    button(ImGuiKey_GamepadDpadDown, XINPUT_GAMEPAD_DPAD_DOWN);
+    button(ImGuiKey_GamepadL1, XINPUT_GAMEPAD_LEFT_SHOULDER);
+    button(ImGuiKey_GamepadR1, XINPUT_GAMEPAD_RIGHT_SHOULDER);
+    button(ImGuiKey_GamepadL3, XINPUT_GAMEPAD_LEFT_THUMB);
+    button(ImGuiKey_GamepadR3, XINPUT_GAMEPAD_RIGHT_THUMB);
+    analog(ImGuiKey_GamepadL2, pad.bLeftTrigger, XINPUT_GAMEPAD_TRIGGER_THRESHOLD, 255);
+    analog(ImGuiKey_GamepadR2, pad.bRightTrigger, XINPUT_GAMEPAD_TRIGGER_THRESHOLD, 255);
+    constexpr int dz = XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
+    analog(ImGuiKey_GamepadLStickLeft, pad.sThumbLX, -dz, -32768);
+    analog(ImGuiKey_GamepadLStickRight, pad.sThumbLX, dz, 32767);
+    analog(ImGuiKey_GamepadLStickUp, pad.sThumbLY, dz, 32767);
+    analog(ImGuiKey_GamepadLStickDown, pad.sThumbLY, -dz, -32768);
+    analog(ImGuiKey_GamepadRStickLeft, pad.sThumbRX, -dz, -32768);
+    analog(ImGuiKey_GamepadRStickRight, pad.sThumbRX, dz, 32767);
+    analog(ImGuiKey_GamepadRStickUp, pad.sThumbRY, dz, 32767);
+    analog(ImGuiKey_GamepadRStickDown, pad.sThumbRY, -dz, -32768);
+}
+
 // Tabs, in order. LB / RB on the controller step through them.
 constexpr int kTabCount = 4;
 int g_currentTab = 0;
@@ -1668,6 +1745,7 @@ void RenderOverlay(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
     PollTabButtons();
     if (TogglePressed()) {
         g_visible = !g_visible;
+        GVR_INFO("overlay: menu %s", g_visible ? "opened" : "closed");
         if (!g_visible) {
             vr12::SaveSettings();
         }
@@ -1705,7 +1783,13 @@ void RenderOverlay(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
     g_guideOpen = guiding;
     g_blockingInput = (g_visible || guiding) && vr12::GetSettings().blockInput.load();
     hooks12::SetInputBlocked(g_blockingInput);
-    hooks12::SetGamepadBlocked(g_blockingInput);
+    hooks12::SetGamepadBlocked(g_blockingInput || vr12::GetSettings().padBlockTest.load());
+    {
+        // Controllers the game learned of through events: wrap their readings
+        // too (about once a second).
+        static unsigned frames = 0;
+        if (frames++ % 90 == 0) hooks12::RefreshGamepadHooks();
+    }
     if (!g_visible && !showStats && !guiding) {
         return;
     }
@@ -1723,6 +1807,12 @@ void RenderOverlay(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
     }
     const D3D12_RESOURCE_DESC desc = backbuffer->GetDesc();
     if (desc.Format != g_format) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            GVR_WARN("overlay: backbuffer format %d, pipeline built for %d: not drawn",
+                     desc.Format, g_format);
+        }
         backbuffer->Release();
         return;  // the pipeline was built for the format seen at start-up
     }
@@ -1731,6 +1821,7 @@ void RenderOverlay(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
     ImGui_ImplDX12_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGuiIO& io = ImGui::GetIO();
+    FeedGamepad(io);
     // The window's client area and the backbuffer can differ in size.
     io.DisplaySize = ImVec2(static_cast<float>(desc.Width), static_cast<float>(desc.Height));
     g_backbufferWidth = static_cast<UINT>(desc.Width);
@@ -1777,7 +1868,11 @@ bool WantedRenderSize(unsigned* width, unsigned* height) {
     remembered.fovHorizontalDegrees = settings.headsetFovH.load();
     remembered.fovVerticalDegrees = settings.headsetFovV.load();
     if (remembered.fovHorizontalDegrees <= 0.0f || remembered.fovVerticalDegrees <= 0.0f) {
-        return false;
+        // First start: no headset seen yet. Square until the headset's field of
+        // view is known (saved, used from the next start).
+        *width = static_cast<unsigned>(side);
+        *height = static_cast<unsigned>(side);
+        return true;
     }
     *width = static_cast<unsigned>(RenderWidthFor(side, remembered));
     *height = static_cast<unsigned>(side);

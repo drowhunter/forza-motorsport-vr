@@ -8,6 +8,7 @@
 #include <dxgi1_4.h>
 
 #include <atomic>
+#include <cstring>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -1404,6 +1405,86 @@ void STDMETHODCALLTYPE AfwExecuteDetour(ID3D12CommandQueue* queue, UINT count,
     xr12::AfwCommandListsSubmitted(queue, count, lists);
 }
 
+// Diagnostic watchdog: when Present stops for 4 s, logs where the thread that
+// last presented is (module + offset per frame), once per stall.
+std::atomic<DWORD> g_presentThread{0};
+std::atomic<ULONGLONG> g_lastPresent{0};
+std::atomic<int> g_presentStage{0};
+
+void LogThreadStack(DWORD threadId) {
+    HANDLE thread = ::OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION,
+                                 FALSE, threadId);
+    if (thread == nullptr) return;
+    if (::SuspendThread(thread) == static_cast<DWORD>(-1)) {
+        ::CloseHandle(thread);
+        return;
+    }
+    CONTEXT context{};
+    context.ContextFlags = CONTEXT_FULL;
+    if (::GetThreadContext(thread, &context)) {
+        for (int frame = 0; frame < 32 && context.Rip != 0; ++frame) {
+            HMODULE module = nullptr;
+            char name[MAX_PATH] = "?";
+            if (::GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                         GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                     reinterpret_cast<LPCSTR>(context.Rip), &module)) {
+                ::GetModuleFileNameA(module, name, MAX_PATH);
+            }
+            GVR_INFO("watchdog:   #%02d %s+0x%llX", frame, name,
+                     module ? context.Rip - reinterpret_cast<DWORD64>(module) : context.Rip);
+            DWORD64 imageBase = 0;
+            PRUNTIME_FUNCTION function = ::RtlLookupFunctionEntry(context.Rip, &imageBase, nullptr);
+            if (function == nullptr) {
+                context.Rip = *reinterpret_cast<DWORD64*>(context.Rsp);
+                context.Rsp += 8;
+            } else {
+                void* handlerData = nullptr;
+                DWORD64 establisher = 0;
+                ::RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, context.Rip, function, &context,
+                                   &handlerData, &establisher, nullptr);
+            }
+        }
+    }
+    ::ResumeThread(thread);
+    ::CloseHandle(thread);
+}
+
+DWORD WINAPI PresentWatchdog(void*) {
+    bool reported = false;
+    for (;;) {
+        ::Sleep(1000);
+        const ULONGLONG last = g_lastPresent.load();
+        if (last == 0) continue;
+        const bool stalled = ::GetTickCount64() - last > 4000;
+        if (stalled && !reported) {
+            reported = true;
+            GVR_WARN("watchdog: no Present for 4 s (mod stage %d); thread %lu is at:",
+                     g_presentStage.load(), g_presentThread.load());
+            LogThreadStack(g_presentThread.load());
+            // And the thread that owns the game's window (DXGI's Present can
+            // wait on it).
+            struct Find {
+                static BOOL CALLBACK Each(HWND window, LPARAM out) {
+                    DWORD pid = 0;
+                    const DWORD tid = ::GetWindowThreadProcessId(window, &pid);
+                    if (pid == ::GetCurrentProcessId() && ::IsWindowVisible(window)) {
+                        *reinterpret_cast<DWORD*>(out) = tid;
+                        return FALSE;
+                    }
+                    return TRUE;
+                }
+            };
+            DWORD windowThread = 0;
+            ::EnumWindows(&Find::Each, reinterpret_cast<LPARAM>(&windowThread));
+            if (windowThread != 0 && windowThread != g_presentThread.load()) {
+                GVR_WARN("watchdog: window thread %lu is at:", windowThread);
+                LogThreadStack(windowThread);
+            }
+        }
+        if (!stalled) reported = false;
+    }
+}
+
 // The mod's per-frame work, before the game's frame goes to the screen.
 // Returns the sync interval to present with.
 UINT BeforePresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
@@ -1415,6 +1496,15 @@ UINT BeforePresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
         ~Scope() { inside = false; }
     } scope;
     g_frameCounter.fetch_add(1, std::memory_order_relaxed);
+    g_presentThread.store(::GetCurrentThreadId());
+    g_lastPresent.store(::GetTickCount64());
+    {
+        static std::once_flag once;
+        std::call_once(once, [] {
+            if (HANDLE t = ::CreateThread(nullptr, 0, &PresentWatchdog, nullptr, 0, nullptr))
+                ::CloseHandle(t);
+        });
+    }
 
     // Developer test keys for the camera path (Debug tab).
     mem::PollCameraTransformTestKey();
@@ -1431,12 +1521,15 @@ UINT BeforePresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
 
     // The settings overlay goes into the backbuffer first, so the headset's
     // copy of the frame includes it.
+    g_presentStage.store(1);
     ui12::RenderOverlay(swapChain, g_gameQueue);
+    g_presentStage.store(2);
 
     // Hands this frame to the headset and fetches the head pose for the
     // next one; blocks until the runtime wants another frame.
     xr12::OnPresent(swapChain);
     xr12::SealAfwFrame();
+    g_presentStage.store(3);
 
     // If the overlay went to its own panel in the headset, put it on the
     // monitor's picture as well.

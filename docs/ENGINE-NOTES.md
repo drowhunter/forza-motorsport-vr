@@ -248,3 +248,48 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
   Gamepad readings wrapped") within a second of the overlay starting with
   the ViGEm pad connected; the game kept running.
 
+## Input, 2026-12-12 (pad block proven)
+
+- [S] The game learns of pads through the Gamepad statics' Added event and
+  does not always ask for `get_Gamepads`. The mod now calls the game's own
+  statics (`get_Gamepads`, `get_RawGameControllers`, `get_RacingWheels`)
+  about once a second; its list detours wrap what they return. Log then
+  shows "Gamepad readings wrapped" and "the game reads Gamepad" (9.8 s).
+  With `pad_block_test = 1` (readings always blank) full throttle for 5 s
+  left the car at 0 km/h with the race timer running (xrsim).
+- [S] The game never calls IRawGameController::GetCurrentReading for the
+  virtual X360 pad; it reads IGamepad::GetCurrentReading (slot 8).
+- [S] XInput in the game process sees the virtual pad. Dear ImGui's Win32
+  backend reads XInput slot 0 only and re-checks it only on
+  WM_DEVICECHANGE; the overlay now feeds ImGui from all four slots.
+
+## F10 and the window-menu loop (2026-12-12)
+
+- [S] With the overlay opened by F10, Present stopped 1.5 s later. A
+  watchdog in the mod (stack of the presenting thread and of the window
+  thread when Present stops for 4 s) showed the window thread inside
+  DefWindowProc -> uxtheme -> a nested message loop, called from the
+  game's window procedure via the mod's. F10 is a system key
+  (WM_SYSKEYDOWN/UP); its default handling enters the menu loop. The mod
+  now returns 0 for system-key messages of its own hotkeys; afterwards
+  the menu ran at 30 frames per second with D-pad and RB working.
+
+## Pause (2026-12-12)
+
+- [S] The game keeps rendering the cockpit camera behind the pause menu
+  (full scene passes in a HUD survey of a paused frame), so the cockpit
+  test alone keeps the pause menu immersive.
+- [S] A float hunt (1.0 in race, 0.0 paused, 8 toggles) left 172
+  candidates, none in a usable owner object.
+- [S] Dumping the main view (CPresentationCamera), its CPresentation (+0x8)
+  and CarPresentation (+0x2F0) in race and pause, three times each: the
+  only field equal within each state and different between them is
+  CPresentation +0x4A8: 0 in race, a pointer into the exe while paused
+  (seen 0x7FF6CF94BD7D after a first value FFFFFFFF00000000). It briefly
+  holds other values during a race (12 and 49 ms seen). Used as the pause
+  signal when set for 250 ms: four pauses by Esc and four by Start went
+  to the virtual screen and back (xrsim layers: one quad at the screen
+  distance while paused).
+- [S] Rejected: "the view matrix stopped changing" (a car standing on the
+  grid holds the same view for up to 2.6 s).
+
