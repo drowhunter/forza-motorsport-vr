@@ -66,6 +66,20 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     unaffected. Wheels (`RacingWheel`, `RawGameController`) are not blocked.
 15. **Menu screen (OSD) distance default 1.4 m** (was 2.2), at the user's
     request.
+17. **Render size experiments off by default.** `resize_hook` (size
+    substituted in ResizeBuffers) and `monitor_spoof` (render size reported
+    as the monitor's) are built in but off: neither makes the game render
+    the headset's aspect (ENGINE-NOTES, headset run 3). The headset FOV is
+    remembered in `forzavr.ini` (`headset_fov_h/v`) so the size is known at
+    start-up. The game's own OutputDebugString is silenced
+    (`mute_debug_output`).
+18. **Controller blocking through the game's own WGI factories**
+    (supersedes the object-on-our-thread part of 14): RoGetActivationFactory
+    as the game resolves it is wrapped; the statics' controller-list getters
+    and each returned controller's GetCurrentReading are vtable-hooked.
+    Gamepad readings are zeroed, RawGameController buttons released,
+    switches centred and axes held where they were, RacingWheel buttons and
+    pedals released (wheel angle kept).
 16. **Render resolution chosen as pixels per degree.** The overlay slider
     (10-50) sets pixels per degree at the view's centre along the height
     (vertical FOV capped at the game's 90.7); the height is

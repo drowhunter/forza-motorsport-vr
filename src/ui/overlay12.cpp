@@ -214,6 +214,18 @@ void SizeWindowForRender(const DXGI_SWAP_CHAIN_DESC& desc) {
     }
     const xr12::Stats stats = xr12::GetStats();
     if (stats.fovHorizontalDegrees <= 0.0f) return;  // the headset's FOV is not known yet
+    {
+        // Remembered for the next start (WantedRenderSize).
+        vr12::Settings& settings = vr12::GetSettings();
+        if (std::fabs(settings.headsetFovH.load() - stats.fovHorizontalDegrees) > 0.05f ||
+            std::fabs(settings.headsetFovV.load() - stats.fovVerticalDegrees) > 0.05f) {
+            settings.headsetFovH.store(stats.fovHorizontalDegrees);
+            settings.headsetFovV.store(stats.fovVerticalDegrees);
+            vr12::SaveSettings();
+            GVR_INFO("overlay: headset field of view %.1f x %.1f remembered",
+                     stats.fovHorizontalDegrees, stats.fovVerticalDegrees);
+        }
+    }
     const int width = RenderWidthFor(side, stats);
     static int lastTarget = 0;
     if (lastTarget != width * 65536 + side) {  // a new size gets its own attempts
@@ -319,7 +331,6 @@ bool Initialise(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
     g_originalWndProc = reinterpret_cast<WNDPROC>(
         ::SetWindowLongPtrW(g_window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&WndProc)));
     SizeWindowForRender(desc);
-    hooks12::InstallGamepadBlock();
     if (vr12::GetSettings().inputHook.load()) {
         hooks12::InstallInputBlock();
     } else {
@@ -1630,6 +1641,27 @@ void RenderOverlay(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
     }
     g_drawnThisFrame = true;
     backbuffer->Release();
+}
+
+bool WantedRenderSize(unsigned* width, unsigned* height) {
+    const vr12::Settings& settings = vr12::GetSettings();
+    const int side = settings.renderSize.load();
+    if (side <= 0) return false;
+    if (g_targetClientWidth > 0 && g_targetClientHeight > 0) {
+        *width = static_cast<unsigned>(g_targetClientWidth);
+        *height = static_cast<unsigned>(g_targetClientHeight);
+        return true;
+    }
+    // Before the headset reports its field of view: the remembered one.
+    xr12::Stats remembered{};
+    remembered.fovHorizontalDegrees = settings.headsetFovH.load();
+    remembered.fovVerticalDegrees = settings.headsetFovV.load();
+    if (remembered.fovHorizontalDegrees <= 0.0f || remembered.fovVerticalDegrees <= 0.0f) {
+        return false;
+    }
+    *width = static_cast<unsigned>(RenderWidthFor(side, remembered));
+    *height = static_cast<unsigned>(side);
+    return true;
 }
 
 }  // namespace fmvr::ui12

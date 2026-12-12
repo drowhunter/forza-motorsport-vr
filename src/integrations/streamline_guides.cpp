@@ -55,6 +55,7 @@
 #include <mutex>
 
 #include "common/import_hook.h"
+#include "common/input_block.h"
 #include "common/util/log.h"
 
 namespace fmvr::guides {
@@ -504,9 +505,10 @@ FARPROC Wrap(FARPROC real, std::atomic<Fn>* original, void* detour, const char* 
 
 FARPROC WINAPI GetProcAddressDetour(HMODULE module, LPCSTR name) {
     const FARPROC real = g_getProcAddress(module, name);
-    if (real == nullptr || IS_INTRESOURCE(name) || name[0] != 's' || name[1] != 'l' ||
-        !IsStreamline(module)) {
-        return real;
+    if (real == nullptr) return real;
+    if (IS_INTRESOURCE(name) || name[0] != 's' || name[1] != 'l' || !IsStreamline(module)) {
+        // Controller entry points the game looks up at run time (input block).
+        return hooks12::OnGameGetProcAddress(module, name, real);
     }
     if (std::strcmp(name, "slSetTag") == 0) {
         return Wrap(real, &g_setTag, reinterpret_cast<void*>(&SetTagDetour), name);

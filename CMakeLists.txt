@@ -102,6 +102,8 @@ add_library(ForzaMotorsportVR SHARED
     src/common/import_hook.cpp
     src/common/input_block.cpp
     src/common/gamepad_block.cpp
+    src/hooks/monitor_spoof.cpp
+    src/hooks/debug_output_mute.cpp
 )
 
 if(MSVC)

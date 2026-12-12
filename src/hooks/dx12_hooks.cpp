@@ -165,6 +165,8 @@ VTableHook g_createSwapChainHook;
 VTableHook g_createSwapChainForHwndHook;
 VTableHook g_presentHook;
 VTableHook g_present1Hook;
+VTableHook g_resizeBuffersHook;
+VTableHook g_resizeBuffers1Hook;
 VTableHook g_setCbvHook;
 VTableHook g_setDescTableHook;
 VTableHook g_setComputeCbvHook;
@@ -1469,6 +1471,53 @@ HRESULT STDMETHODCALLTYPE Present1Detour(IDXGISwapChain1* swapChain, UINT syncIn
     return original(swapChain, syncInterval, flags, params);
 }
 
+// IDXGISwapChain::ResizeBuffers (13) and IDXGISwapChain3::ResizeBuffers1
+// (39). In windowed mode Forza resizes its swapchain to its window, and on a
+// single wide monitor it keeps fitting its window to the monitor; the render
+// size for the headset is substituted here so the game renders at it
+// whatever its window is (docs/DECISIONS.md 13).
+constexpr size_t kResizeBuffersIndex = 13;
+constexpr size_t kResizeBuffers1Index = 39;
+using PFN_ResizeBuffers = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT,
+                                                      DXGI_FORMAT, UINT);
+using PFN_ResizeBuffers1 = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*, UINT, UINT, UINT,
+                                                       DXGI_FORMAT, UINT, const UINT*,
+                                                       IUnknown* const*);
+
+void SubstituteRenderSize(IDXGISwapChain* swapChain, UINT* width, UINT* height,
+                          const char* via) {
+    static std::atomic<int> logged{0};
+    DXGI_SWAP_CHAIN_DESC desc{};
+    unsigned wantWidth = 0;
+    unsigned wantHeight = 0;
+    const bool substitute = SUCCEEDED(swapChain->GetDesc(&desc)) && desc.Windowed &&
+                            ui12::WantedRenderSize(&wantWidth, &wantHeight);
+    if (logged.fetch_add(1) < 40) {
+        GVR_INFO("%s(%u x %u)%s", via, *width, *height,
+                 substitute ? " -> render size for the headset" : "");
+    }
+    if (substitute) {
+        *width = wantWidth;
+        *height = wantHeight;
+    }
+}
+
+HRESULT STDMETHODCALLTYPE ResizeBuffersDetour(IDXGISwapChain* swapChain, UINT count, UINT width,
+                                              UINT height, DXGI_FORMAT format, UINT flags) {
+    SubstituteRenderSize(swapChain, &width, &height, "IDXGISwapChain::ResizeBuffers");
+    return g_resizeBuffersHook.Original<PFN_ResizeBuffers>()(swapChain, count, width, height,
+                                                             format, flags);
+}
+
+HRESULT STDMETHODCALLTYPE ResizeBuffers1Detour(IDXGISwapChain3* swapChain, UINT count,
+                                               UINT width, UINT height, DXGI_FORMAT format,
+                                               UINT flags, const UINT* nodeMasks,
+                                               IUnknown* const* queues) {
+    SubstituteRenderSize(swapChain, &width, &height, "IDXGISwapChain3::ResizeBuffers1");
+    return g_resizeBuffers1Hook.Original<PFN_ResizeBuffers1>()(
+        swapChain, count, width, height, format, flags, nodeMasks, queues);
+}
+
 void InstallPresentHookOnce(IDXGISwapChain* swapChain) {
     bool expected = false;
     if (!g_presentHooked.compare_exchange_strong(expected, true)) {
@@ -1477,6 +1526,16 @@ void InstallPresentHookOnce(IDXGISwapChain* swapChain) {
     if (g_presentHook.Install(swapChain, kPresentIndex,
                               reinterpret_cast<void*>(&PresentDetour))) {
         GVR_INFO("hooked IDXGISwapChain::Present");
+    }
+    if (vr12::GetSettings().resizeHook.load()) {
+        g_resizeBuffersHook.Install(swapChain, kResizeBuffersIndex,
+                                    reinterpret_cast<void*>(&ResizeBuffersDetour));
+        IDXGISwapChain3* swapChain3 = nullptr;
+        if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&swapChain3)))) {
+            g_resizeBuffers1Hook.Install(swapChain3, kResizeBuffers1Index,
+                                         reinterpret_cast<void*>(&ResizeBuffers1Detour));
+            swapChain3->Release();
+        }
     }
     IDXGISwapChain1* swapChain1 = nullptr;
     if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&swapChain1)))) {
@@ -1799,6 +1858,8 @@ void RemoveDx12Hooks() {
     g_setCbvHook.Remove();
     g_present1Hook.Remove();
     g_presentHook.Remove();
+    g_resizeBuffersHook.Remove();
+    g_resizeBuffers1Hook.Remove();
     g_createSwapChainForHwndHook.Remove();
     g_createSwapChainHook.Remove();
 }

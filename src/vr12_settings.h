@@ -85,6 +85,12 @@ struct Settings {
     // Inline patch of xinput1_4!XInputGetState for input blocking. Off: the
     // game exits within seconds of it (docs/ENGINE-NOTES.md, "Tamper checks").
     std::atomic<bool> inputHook{false};
+    // Substitute the render size in the swapchain's ResizeBuffers.
+    std::atomic<bool> resizeHook{false};
+    // Report the render size as the monitor's size to the game.
+    std::atomic<bool> monitorSpoof{false};
+    // Silence the game's OutputDebugString (stalls with a stuck listener).
+    std::atomic<bool> muteDebugOutput{true};
     // Multiplies the overlay's size (which already follows the resolution).
     std::atomic<float> menuScale{1.0f};
     // Render height in pixels; 0 leaves the game's own setting alone. The
@@ -92,6 +98,11 @@ struct Settings {
     // resized to this height and a width that covers the headset's field of
     // view (overlay12.cpp, RenderWidthFor): Forza renders at its window size.
     std::atomic<int> renderSize{2880};
+    // The headset's field of view (degrees, both eyes), remembered so the
+    // render size is known when the game first measures its monitor, before
+    // the OpenXR session reports it. 0 until a headset has been seen.
+    std::atomic<float> headsetFovH{0.0f};
+    std::atomic<float> headsetFovV{0.0f};
     // 0: alternate-eye stereo. 1: one centre view per frame shown to both eyes.
     std::atomic<int> renderMode{0};
     // Experimental OptiScaler/PureDark AFW, GRID Legends only. Opt-in.

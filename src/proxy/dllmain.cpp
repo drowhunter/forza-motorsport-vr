@@ -7,6 +7,8 @@
 #include <windows.h>
 
 #include "hooks/dx12_hooks.h"
+#include "hooks/monitor_spoof.h"
+#include "hooks/debug_output_mute.h"
 #include "common/crash_log.h"
 #include "common/util/log.h"
 #include "common/util/paths.h"
@@ -54,6 +56,10 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
             // Before the game's code runs and looks Streamline up.
             if (fmvr::vr12::GetSettings().dlssGuides.load()) {
                 fmvr::guides::InstallEarly();
+            }
+            fmvr::hooks12::InstallMonitorSpoof();
+            if (fmvr::vr12::GetSettings().muteDebugOutput.load()) {
+                fmvr::hooks12::MuteGameDebugOutput();
             }
             HANDLE thread = ::CreateThread(nullptr, 0, &InitThread, nullptr, 0, nullptr);
             if (thread != nullptr) {

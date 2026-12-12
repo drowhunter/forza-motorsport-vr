@@ -1,5 +1,8 @@
 #pragma once
 
+#include <windows.h>
+#include <unknwn.h>
+
 namespace fmvr::hooks12 {
 
 // Keeps controller input away from the game while the mod's menu is open, so
@@ -19,11 +22,17 @@ bool InstallInputBlock();
 
 void SetInputBlocked(bool blocked);
 
-// The same for Windows.Gaming.Input gamepads (what Forza Motorsport reads):
-// IGamepad::GetCurrentReading is swapped in the shared vtable once a
-// controller is connected (a background thread waits for one).
-void InstallGamepadBlock();
+// The same for Windows.Gaming.Input controllers (what Forza Motorsport
+// reads): called with every activation factory the game obtains, it wraps
+// the game's controller lists and their GetCurrentReading (vtable hooks).
+void OnGameActivationFactory(const wchar_t* runtimeClass, IUnknown* factory);
 void SetGamepadBlocked(bool blocked);
+
+// Called for every GetProcAddress the game's executable makes (through its
+// import table, redirected at start-up). Logs controller-related lookups,
+// wraps RoGetActivationFactory (to reach the game's controller factories)
+// and XInputGetState / XInputGetStateEx. Otherwise returns `real`.
+FARPROC OnGameGetProcAddress(HMODULE module, const char* name, FARPROC real);
 
 // While one of these is alive on a thread, that thread's XInputGetState calls
 // see the real controller state.

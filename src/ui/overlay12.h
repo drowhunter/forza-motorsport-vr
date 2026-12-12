@@ -32,4 +32,8 @@ bool CenterPromptActive();
 // unless the overlay went to its own texture this frame.
 void RenderOverlayForMonitor(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue);
 
+// The render size the mod wants for the headset (render_size and the
+// headset's field of view), or false when the game's own size is kept.
+bool WantedRenderSize(unsigned* width, unsigned* height);
+
 }  // namespace fmvr::ui12

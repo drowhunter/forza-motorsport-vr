@@ -40,7 +40,9 @@ void LoadSettings() {
                              {"seat_z", &s.seatZ, -2.0f, 2.0f},
                              {"hud_distance", &s.hudDistance, 0.3f, 10.0f},
                              {"hud_width", &s.hudWidth, 0.2f, 10.0f},
-                             {"hud_height", &s.hudHeight, -2.0f, 2.0f}};
+                             {"hud_height", &s.hudHeight, -2.0f, 2.0f},
+                             {"headset_fov_h", &s.headsetFovH, 0.0f, 180.0f},
+                             {"headset_fov_v", &s.headsetFovV, 0.0f, 180.0f}};
 
     FILE* file = nullptr;
     if (_wfopen_s(&file, ModuleFile(kFileName).c_str(), L"r") != 0 || file == nullptr) {
@@ -130,6 +132,15 @@ void LoadSettings() {
         if (std::strcmp(key, "dlss_guides") == 0) {
             s.dlssGuides.store(value != 0.0f);
         }
+        if (std::strcmp(key, "mute_debug_output") == 0) {
+            s.muteDebugOutput.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "monitor_spoof") == 0) {
+            s.monitorSpoof.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "resize_hook") == 0) {
+            s.resizeHook.store(value != 0.0f);
+        }
         if (std::strcmp(key, "input_hook") == 0) {
             s.inputHook.store(value != 0.0f);
         }
@@ -192,6 +203,8 @@ bool SaveSettings() {
     std::fprintf(file, "units_per_metre = %.4f\n", s.unitsPerMetre.load());
     std::fprintf(file, "fov_scale = %.4f\n", s.fovScale.load());
     std::fprintf(file, "screen_distance = %.3f\n", s.screenDistance.load());
+    std::fprintf(file, "headset_fov_h = %.2f\n", s.headsetFovH.load());
+    std::fprintf(file, "headset_fov_v = %.2f\n", s.headsetFovV.load());
     std::fprintf(file, "screen_width = %.3f\n", s.screenWidth.load());
     std::fprintf(file, "seat_x = %.4f\n", s.seatX.load());
     std::fprintf(file, "seat_y = %.4f\n", s.seatY.load());

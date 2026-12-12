@@ -36,6 +36,14 @@ the mod has set the game to windowed with motion blur off
 
 ## Open issues
 
+- **Headset run 3 (2026-12-12):** (1) pad still reached the game with the
+  overlay open; (2) the loading screen sometimes very large and head
+  locked; (3) the pause menu head locked and huge (should be a virtual
+  screen); (4) "45 ppd" with DLAA looked low resolution and soft: the game
+  rendered 5120x1440 all session (ENGINE-NOTES). (1) rebuilt through the
+  game's own controller factories, untested; (2)-(4) not fixed. Testing is
+  blocked by the system-wide debug-output stall.
+
 - Headset run 2 (2026-12-11 16:02): the race stayed on the virtual screen.
   The render was 5120x1440 (aspect 3.56) and the main-view test allowed at
   most 2.9. Now up to 4.0 (the 3 : 1 mirror is excluded by its 15 degree

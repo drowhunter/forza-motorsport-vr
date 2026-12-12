@@ -6,6 +6,8 @@
 
 #include <atomic>
 #include <cstring>
+#include <cwchar>
+#include <cwctype>
 
 #include "common/util/log.h"
 
@@ -32,7 +34,97 @@ DWORD WINAPI XInputGetStateDetour(DWORD index, XINPUT_STATE* state) {
     return result;
 }
 
+// Wrappers handed to the game for its own XInput lookups.
+PFN_XInputGetState g_gameGetState = nullptr;
+PFN_XInputGetState g_gameGetStateEx = nullptr;
+std::atomic<bool> g_gameCalledXInput{false};
+
+DWORD BlockedState(DWORD result, XINPUT_STATE* state) {
+    if (!g_gameCalledXInput.exchange(true)) {
+        GVR_INFO("input block: the game reads XInput");
+    }
+    if (result == ERROR_SUCCESS && state != nullptr && g_blocked.load(std::memory_order_relaxed)) {
+        std::memset(&state->Gamepad, 0, sizeof(state->Gamepad));
+    }
+    return result;
+}
+
+DWORD WINAPI GameGetStateDetour(DWORD index, XINPUT_STATE* state) {
+    return BlockedState(g_gameGetState(index, state), state);
+}
+
+DWORD WINAPI GameGetStateExDetour(DWORD index, XINPUT_STATE* state) {
+    return BlockedState(g_gameGetStateEx(index, state), state);
+}
+
+bool ModuleNameContains(HMODULE module, const wchar_t* fragment) {
+    wchar_t path[MAX_PATH] = {};
+    const DWORD length = ::GetModuleFileNameW(module, path, MAX_PATH);
+    if (length == 0 || length == MAX_PATH) return false;
+    for (wchar_t* c = path; *c; ++c) *c = static_cast<wchar_t>(::towlower(*c));
+    return std::wcsstr(path, fragment) != nullptr;
+}
+
+// RoGetActivationFactory as the game calls it: logs which runtime classes
+// it activates (bounded).
+using PFN_RoGetActivationFactory = HRESULT(WINAPI*)(void* classId, REFIID iid, void** factory);
+PFN_RoGetActivationFactory g_roGetActivationFactory = nullptr;
+
+HRESULT WINAPI RoGetActivationFactoryDetour(void* classId, REFIID iid, void** factory) {
+    static std::atomic<int> logged{0};
+    using PFN_RawBuffer = const wchar_t*(WINAPI*)(void*, UINT32*);
+    static const auto rawBuffer = reinterpret_cast<PFN_RawBuffer>(::GetProcAddress(
+        ::GetModuleHandleW(L"combase.dll"), "WindowsGetStringRawBuffer"));
+    if (rawBuffer != nullptr && logged.fetch_add(1) < 40) {
+        UINT32 length = 0;
+        const wchar_t* text = rawBuffer(classId, &length);
+        GVR_INFO("game activates %ls", text != nullptr ? text : L"?");
+    }
+    const HRESULT result = g_roGetActivationFactory(classId, iid, factory);
+    if (SUCCEEDED(result) && rawBuffer != nullptr && factory != nullptr && *factory != nullptr) {
+        UINT32 length = 0;
+        OnGameActivationFactory(rawBuffer(classId, &length), static_cast<IUnknown*>(*factory));
+    }
+    return result;
+}
+
+bool Interesting(const char* name) {
+    static const char* const kFragments[] = {"XInput", "DirectInput", "GameInput", "RoGet",
+                                             "RoActivate", "RawInput", "Hid"};
+    for (const char* fragment : kFragments) {
+        if (std::strstr(name, fragment) != nullptr) return true;
+    }
+    return false;
+}
+
 }  // namespace
+
+FARPROC OnGameGetProcAddress(HMODULE module, const char* name, FARPROC real) {
+    static std::atomic<int> logged{0};
+    const bool xinput = ModuleNameContains(module, L"xinput");
+    if (IS_INTRESOURCE(name)) {
+        if (!xinput) return real;
+        const auto ordinal = static_cast<unsigned>(reinterpret_cast<uintptr_t>(name));
+        if (logged.fetch_add(1) < 60) GVR_INFO("game looks up XInput ordinal %u", ordinal);
+        if (ordinal == 100) {
+            g_gameGetStateEx = reinterpret_cast<PFN_XInputGetState>(real);
+            return reinterpret_cast<FARPROC>(&GameGetStateExDetour);
+        }
+        return real;
+    }
+    if (Interesting(name) && logged.fetch_add(1) < 60) {
+        GVR_INFO("game looks up %s", name);
+    }
+    if (std::strcmp(name, "RoGetActivationFactory") == 0) {
+        g_roGetActivationFactory = reinterpret_cast<PFN_RoGetActivationFactory>(real);
+        return reinterpret_cast<FARPROC>(&RoGetActivationFactoryDetour);
+    }
+    if (xinput && std::strcmp(name, "XInputGetState") == 0) {
+        g_gameGetState = reinterpret_cast<PFN_XInputGetState>(real);
+        return reinterpret_cast<FARPROC>(&GameGetStateDetour);
+    }
+    return real;
+}
 
 bool InstallInputBlock() {
     if (g_getStateEx != nullptr) {

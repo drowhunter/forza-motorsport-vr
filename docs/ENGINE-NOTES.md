@@ -184,6 +184,33 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
   2026-12-11 17:10, WM_SIZE 2560x1440 at 31.985 s, mod's 3920x2880 at
   31.990 s, "headset swapchain 2: 3920x2880" at 32.766 s.
 
+- [S] Headset run 3 (2026-12-12 00:44, LucidXR, render_size 4440 then
+  4848 from the ppd slider): the swapchain stayed **5120x1440** all session.
+  The game reset its window to the monitor (WM_SIZE 5120x1440 / 5120x1417)
+  at 29.9, 30.6, 35.7, 37.4 and 78.6 s; its swapchain followed its own
+  size each time and never the mod's put-back (5528x4440, 6040x4848). In
+  the race it rendered 148.6 x 90.0 degrees (aspect 3.56) at 1440 pixels
+  high: the "low resolution, soft" picture the user reported at "45 ppd".
+- [S] xrsim, render_size 4320 (5872x4320): the swapchain followed the
+  put-back once (32.3 s) and then went back to 5120x1440 at the next game
+  reset (36.9 s) for good. Not a size limit.
+- [S] Substituting the size in IDXGISwapChain::ResizeBuffers
+  (`resize_hook = 1`) gives a 5872x4320 swapchain, but the game still
+  renders with the aspect of the size it chose for its window: 149 x 90.7
+  degrees into 5872x4320, so each eye got 1806x4221 pixels of the render
+  (about 17 pixels per degree across). The aspect of the 3D view comes
+  from the game's own window size, not from the swapchain.
+- [S] Reporting the render size as the monitor (`monitor_spoof = 1`:
+  GetMonitorInfoW, EnumDisplaySettingsW current mode, GetSystemMetrics
+  screen size, all called by the exe from 0.4 s on) made the game create
+  a **7680x4320** swapchain and size its window to 5126x2872 client: it
+  does not simply take the reported size. Not finished (the run stalled).
+- [S] 2026-12-12 01:40: OutputDebugStringW from a plain Python process
+  took 13.4 s, so the debug-output stall is system wide, not the game's.
+  The mod now silences the exe's own OutputDebugStringA/W (import table)
+  unless a debugger is attached; that run still stalled 106 s before
+  Streamline loaded, so other modules' debug output is affected too.
+
 ## Input (2026-12-11)
 
 - [S] Controller: `Windows.Gaming.Input.Gamepad`, `.RacingWheel` and
@@ -191,6 +218,16 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
   `RoGetActivationFactory` as a string (resolved at run time). No
   `xinput*` import or string. Imports also include `dinput8`
   (DirectInput8Create) and `hid`.
+- [S] 2026-12-12: the game looks up `RoGetActivationFactory` through
+  GetProcAddress and activates `Windows.Gaming.Input.RawGameController`
+  (7 s), `.Gamepad` (11 s) and `.RacingWheel` (65 s). XInput is loaded in
+  the process (by the mod) but the game never looked XInput up. A
+  GetCurrentReading hook placed through a Gamepad / RawGameController the
+  mod created was never called by the game (headset run 3: pad reached the
+  game with the menu open). Hooks are now placed through the factories the
+  game activates (its controller lists); in xrsim the game's
+  RawGameController list returned a controller and its reading was wrapped
+  (vtable in Windows.Gaming.Input.dll). Blocking not yet seen working.
 - [S] The IGamepad vtable patch installs ("gamepad block: Windows.Gaming.Input
   Gamepad readings wrapped") within a second of the overlay starting with
   the ViGEm pad connected; the game kept running.
