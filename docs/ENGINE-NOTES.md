@@ -194,6 +194,22 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
 - [S] xrsim, render_size 4320 (5872x4320): the swapchain followed the
   put-back once (32.3 s) and then went back to 5120x1440 at the next game
   reset (36.9 s) for good. Not a size limit.
+- [S] 2026-12-12, xrsim, one monitor reported at a time (monitor_spoof_mask):
+  GetSystemMetrics, GetMonitorInfo, EnumDisplayMonitors, DXGI
+  GetDesc/GetDesc1 and an extra EnumDisplaySettings mode each left the
+  game choosing 5120x1440 (ResizeBuffers 5120x1440 at ~29.5 s, window
+  5136x1479). Reporting the current display mode (EnumDisplaySettings
+  ENUM_CURRENT_SETTINGS) alone: the game stops at 1.8 s, one core busy, no
+  swapchain. Current mode plus the largest IDXGIOutput::GetDisplayModeList
+  entry (format 29, 69 modes, largest 6826x1920) replaced: the game asks
+  ResizeBuffers(3592x2880) and sizes its window 3608x2919 itself. With the
+  headset's FOV, 3920x2880: the race renders 108.1 x 90.7 degrees and the
+  eye dump is correct.
+- [S] The game reads its window size rarely (GetClientRect 15 and
+  GetWindowRect 4 times in the first minute) and centres its window on
+  the display it believes in.
+- [S] The game never calls the vtable slots hooked for WGI readings
+  (Gamepad 8, RawGameController 13) although the virtual pad drives the car.
 - [S] Substituting the size in IDXGISwapChain::ResizeBuffers
   (`resize_hook = 1`) gives a 5872x4320 swapchain, but the game still
   renders with the aspect of the size it chose for its window: 149 x 90.7

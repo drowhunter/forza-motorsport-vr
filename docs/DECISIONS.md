@@ -87,3 +87,18 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     effective resolution (width from the headset FOV) is shown above it.
     Applied 1 s after the last change so d-pad steps give one restart
     prompt. Replaces the fixed-size list.
+19. **Virtual window** (`virtual_window = 1`, `monitor_spoof = 1`,
+    `monitor_spoof_mask = 20`; supersedes the window resizing of 13 and the
+    experiments of 17). Forza picks its window size at start-up from the
+    current display mode (`EnumDisplaySettingsW(ENUM_CURRENT_SETTINGS)`)
+    and the DXGI mode list, and renders at that size. The mod reports the
+    render size for both (the largest DXGI mode is replaced; reporting only
+    the current mode hangs the game, which does not find it in the list),
+    answers the game's `GetClientRect` / `GetWindowRect` and WM_SIZE with
+    it, creates the swapchain at it with `DXGI_SCALING_STRETCH`, and keeps
+    the real window `window_size` wide on screen. Import-table and vtable
+    redirects only. The size is fixed for the session; a new size applies
+    at the next start. `GetSystemMetrics`, `GetMonitorInfo`,
+    `EnumDisplayMonitors` and the DXGI output description had no effect
+    on the size and are left real (mask bits 1, 2, 32, 8).
+

@@ -1,6 +1,6 @@
 # Status: ForzaMotorsportVR
 
-_Last updated: 2026-12-11 (round 2 part 1: no immersion on the ultrawide, pad reached the game; fixes built)_
+_Last updated: 2026-12-12 (virtual window: the game renders the headset's size and shape in a desktop-sized window)_
 
 ## Where things stand
 
@@ -19,7 +19,7 @@ _Last updated: 2026-12-11 (round 2 part 1: no immersion on the ultrawide, pad re
 | Input blocking while menu open | Keyboard/mouse in the window procedure; pad through a Windows.Gaming.Input IGamepad vtable patch (the game does not use XInput). Hook installs [S]; blocking not yet exercised | [S] hook; [H] pending |
 | Streamline (DLSS) guides for AFW | Wrapped (slSetTag / slSetConstants / slEvaluateFeature found); layouts not yet checked | - |
 | AFW camera base matrix | Not wired for Forza | - |
-| Render size for the headset | Windowed + window resized to 2880 high, width from the headset FOV; game follows (3920x2880 on xrsim, 108 x 90.7 degrees rendered). On the user's single 5120x1440 monitor the game kept resizing its window back and rendered 5120x1440; the mod now puts the size back after every game resize: in xrsim the game reset to 2560x1440 at 32 s, the mod put it back and the swapchain followed to 3920x2880. Chosen in the overlay with a pixels-per-degree slider (10-50, effective resolution shown above it; applied 1 s after the last change) | [S] xrsim; [H] pending |
+| Render size for the headset | **Virtual window** (DECISIONS 19): the game is told its window and display are the render size (window queries, WM_SIZE, current display mode, DXGI mode list); it chooses that size itself at start-up and renders the headset's shape (xrsim: 3920x2880, 108.1 x 90.7 degrees, eye dump correct). The real window stays `window_size` wide. Size fixed per session: slider changes apply at the next start | [S] xrsim; [H] pending |
 | HUD split, installer | Not started | - |
 
 ## What is deployed
@@ -40,9 +40,20 @@ the mod has set the game to windowed with motion blur off
   overlay open; (2) the loading screen sometimes very large and head
   locked; (3) the pause menu head locked and huge (should be a virtual
   screen); (4) "45 ppd" with DLAA looked low resolution and soft: the game
-  rendered 5120x1440 all session (ENGINE-NOTES). (1) rebuilt through the
-  game's own controller factories, untested; (2)-(4) not fixed. Testing is
-  blocked by the system-wide debug-output stall.
+  rendered 5120x1440 all session (ENGINE-NOTES). (4) fixed in xrsim by the
+  virtual window [S]; (1) the game never calls the hooked WGI reading
+  slots (no "the game reads" line), so the pad block is still unproven;
+  (2), (3) not fixed.
+- **Headset run 4 (2026-12-12, first virtual window build):** desktop
+  picture squashed, overlay unusable with the mouse, pad "not working at
+  all", still 1440p. Cause of the first three: the game centred its window
+  for the big size, so the real window sat ~740 px above the screen; the
+  game still chose 5120x1440 (display mode not yet reported). Both fixed
+  [S]; the pad report is not reproduced (the virtual pad drives the car
+  in xrsim).
+- xrsim: opening the overlay in a race stops frame submission (the
+  overlay's own headset swapchain is created, then no frames). Happens
+  with `virtual_window = 0` too; not seen by the user in the headset.
 
 - Headset run 2 (2026-12-11 16:02): the race stayed on the virtual screen.
   The render was 5120x1440 (aspect 3.56) and the main-view test allowed at
@@ -54,7 +65,6 @@ the mod has set the game to windowed with motion blur off
 - Run 1 was at 1920x1080 (about 12 pixels per degree in the eye): aliased.
   Now 2880 high (about 28 pixels per degree); TAA under alternate-eye
   stereo may still blur or alias (headset check).
-- The desktop window is larger than the monitor (it is the render).
 - A program on this PC holds the debug-output (DBWIN) buffer and stopped
   reading: the game's own debug output then stalls it (133 s to start on
   2026-12-11 13:32). Not the mod; the user needs to close it.
@@ -65,8 +75,8 @@ the mod has set the game to windowed with motion blur off
 
 ## Next
 
-1. [H] Headset round 2 again: immersion in the race, pad blocked while the
-   menu is open, render size on the ultrawide (log lines "render size put
-   back", "headset swapchain 2: WxH").
+1. [H] Headset run 5: sharpness and shape at the chosen ppd (log
+   "virtual window: render size WxH for this session"), desktop window
+   on screen, overlay with mouse and pad.
 2. [S] HUD / UI split (pause menu, HUD panel).
 3. [H] Headset round 2 also covers sharpness at the new render size.

@@ -1,4 +1,6 @@
 #include "hooks/dx12_hooks.h"
+#include "hooks/window_spoof.h"
+#include "hooks/monitor_spoof.h"
 
 #include <windows.h>
 
@@ -1490,8 +1492,14 @@ void SubstituteRenderSize(IDXGISwapChain* swapChain, UINT* width, UINT* height,
     DXGI_SWAP_CHAIN_DESC desc{};
     unsigned wantWidth = 0;
     unsigned wantHeight = 0;
+    int virtualWidth = 0;
+    int virtualHeight = 0;
+    if (VirtualClientSize(&virtualWidth, &virtualHeight)) {
+        wantWidth = static_cast<unsigned>(virtualWidth);
+        wantHeight = static_cast<unsigned>(virtualHeight);
+    }
     const bool substitute = SUCCEEDED(swapChain->GetDesc(&desc)) && desc.Windowed &&
-                            ui12::WantedRenderSize(&wantWidth, &wantHeight);
+                            (wantWidth != 0 || ui12::WantedRenderSize(&wantWidth, &wantHeight));
     if (logged.fetch_add(1) < 40) {
         GVR_INFO("%s(%u x %u)%s", via, *width, *height,
                  substitute ? " -> render size for the headset" : "");
@@ -1527,7 +1535,7 @@ void InstallPresentHookOnce(IDXGISwapChain* swapChain) {
                               reinterpret_cast<void*>(&PresentDetour))) {
         GVR_INFO("hooked IDXGISwapChain::Present");
     }
-    if (vr12::GetSettings().resizeHook.load()) {
+    if (vr12::GetSettings().resizeHook.load() || WindowSpoofActive()) {
         g_resizeBuffersHook.Install(swapChain, kResizeBuffersIndex,
                                     reinterpret_cast<void*>(&ResizeBuffersDetour));
         IDXGISwapChain3* swapChain3 = nullptr;
@@ -1626,6 +1634,14 @@ HRESULT STDMETHODCALLTYPE CreateSwapChainDetour(IDXGIFactory* factory,
                                                 DXGI_SWAP_CHAIN_DESC* desc,
                                                 IDXGISwapChain** swapChain) {
     const auto original = g_createSwapChainHook.Original<PFN_CreateSwapChain>();
+    int virtualWidth = 0;
+    int virtualHeight = 0;
+    if (desc != nullptr && desc->Windowed && VirtualClientSize(&virtualWidth, &virtualHeight)) {
+        GVR_INFO("virtual window: swapchain %ux%u -> %dx%d", desc->BufferDesc.Width,
+                 desc->BufferDesc.Height, virtualWidth, virtualHeight);
+        desc->BufferDesc.Width = static_cast<UINT>(virtualWidth);
+        desc->BufferDesc.Height = static_cast<UINT>(virtualHeight);
+    }
     const HRESULT hr = original(factory, pDevice, desc, swapChain);
     if (SUCCEEDED(hr) && swapChain != nullptr) {
         OnSwapChainCreated(pDevice, *swapChain, "IDXGIFactory::CreateSwapChain");
@@ -1640,6 +1656,21 @@ HRESULT STDMETHODCALLTYPE CreateSwapChainForHwndDetour(
     IDXGIOutput* restrictToOutput, IDXGISwapChain1** swapChain) {
     const auto original =
         g_createSwapChainForHwndHook.Original<PFN_CreateSwapChainForHwnd>();
+    // Virtual window: the buffers are the render size, stretched into the
+    // desktop-sized window.
+    DXGI_SWAP_CHAIN_DESC1 virtualDesc{};
+    int virtualWidth = 0;
+    int virtualHeight = 0;
+    const bool windowed = fullscreenDesc == nullptr || fullscreenDesc->Windowed;
+    if (desc != nullptr && windowed && VirtualClientSize(&virtualWidth, &virtualHeight)) {
+        virtualDesc = *desc;
+        virtualDesc.Width = static_cast<UINT>(virtualWidth);
+        virtualDesc.Height = static_cast<UINT>(virtualHeight);
+        virtualDesc.Scaling = DXGI_SCALING_STRETCH;
+        GVR_INFO("virtual window: swapchain %ux%u -> %dx%d (scaling %d -> stretch)", desc->Width,
+                 desc->Height, virtualWidth, virtualHeight, static_cast<int>(desc->Scaling));
+        desc = &virtualDesc;
+    }
     const HRESULT hr = original(factory, pDevice, hwnd, desc, fullscreenDesc,
                                 restrictToOutput, swapChain);
     if (SUCCEEDED(hr) && swapChain != nullptr) {
@@ -1803,6 +1834,7 @@ bool ProbeFactoryHooks() {
     IDXGIFactory2* factory2 = nullptr;
     hr = proxy::RealCreateDXGIFactory2(0, IID_PPV_ARGS(&factory2));
     if (SUCCEEDED(hr) && factory2 != nullptr) {
+        HookDxgiOutputs(factory2);
         // Fallback/log-only per plan-legends.md -- Legends is expected to use
         // the legacy CreateSwapChain above, not this one.
         ok = g_createSwapChainForHwndHook.Install(

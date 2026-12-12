@@ -1,5 +1,8 @@
 #include "ui/overlay12.h"
+
+#include "hooks/window_spoof.h"
 #include "ui/center_gesture.h"
+#include "ui/desktop_window_size.h"
 #include "ui/menu_toggle_gesture.h"
 
 #include <windows.h>
@@ -111,6 +114,48 @@ bool TargetWindowSize(HWND window, int* width, int* height) {
     return true;
 }
 
+// Virtual window: the real window's size, frame included: window_size wide
+// (fitted to the work area) at the render's aspect.
+bool DesktopWindowExtent(HWND window, int* width, int* height) {
+    int virtualWidth = 0;
+    int virtualHeight = 0;
+    if (!hooks12::VirtualClientSize(&virtualWidth, &virtualHeight)) return false;
+    MONITORINFO monitor{sizeof(monitor)};
+    if (!::GetMonitorInfoW(::MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        return false;
+    }
+    const DWORD style = static_cast<DWORD>(::GetWindowLongPtrW(window, GWL_STYLE));
+    const DWORD exStyle = static_cast<DWORD>(::GetWindowLongPtrW(window, GWL_EXSTYLE));
+    RECT frame{0, 0, 0, 0};
+    ::AdjustWindowRectEx(&frame, style, FALSE, exStyle);
+    const int frameWidth = frame.right - frame.left;
+    const int frameHeight = frame.bottom - frame.top;
+    const DesktopWindowSize fit = FitDesktopWindow(
+        static_cast<unsigned>(virtualWidth), static_cast<unsigned>(virtualHeight),
+        vr12::GetSettings().windowSize.load(),
+        (monitor.rcWork.right - monitor.rcWork.left) - frameWidth,
+        (monitor.rcWork.bottom - monitor.rcWork.top) - frameHeight);
+    if (fit.width <= 0) return false;
+    *width = fit.width + frameWidth;
+    *height = fit.height + frameHeight;
+    return true;
+}
+
+void KeepDesktopWindowSize(HWND window) {
+    int width = 0;
+    int height = 0;
+    RECT rect{};
+    if (::IsIconic(window) || !DesktopWindowExtent(window, &width, &height) ||
+        !::GetWindowRect(window, &rect)) {
+        return;
+    }
+    if (rect.right - rect.left == width && rect.bottom - rect.top == height) return;
+    if (::IsZoomed(window)) ::ShowWindow(window, SW_RESTORE);
+    ::SetWindowPos(window, nullptr, 0, 0, width, height,
+                   SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
+    GVR_INFO("virtual window: desktop window %dx%d", width, height);
+}
+
 LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     if (g_visible || g_guideOpen) {
         LPARAM forImGui = lParam;
@@ -151,6 +196,63 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
         info->ptMaxTrackSize = {16384, 16384};
         info->ptMaxSize = {16384, 16384};
         return result;
+    }
+    if (hooks12::WindowSpoofActive()) {
+        int virtualWidth = 0;
+        int virtualHeight = 0;
+        const bool known = hooks12::VirtualClientSize(&virtualWidth, &virtualHeight);
+        if (message == kReapplySize) {
+            // The render size changed: the game is told its window was resized.
+            KeepDesktopWindowSize(window);
+            if (known && !::IsIconic(window)) {
+                GVR_INFO("virtual window: the game is told its client is %dx%d", virtualWidth,
+                         virtualHeight);
+                ::CallWindowProcW(g_originalWndProc, window, WM_SIZE, SIZE_RESTORED,
+                                  MAKELPARAM(virtualWidth, virtualHeight));
+            }
+            return 0;
+        }
+        if (known && message == WM_WINDOWPOSCHANGING) {
+            auto* pos = reinterpret_cast<WINDOWPOS*>(lParam);
+            int width = 0;
+            int height = 0;
+            if (!(pos->flags & SWP_NOSIZE) && DesktopWindowExtent(window, &width, &height) &&
+                (pos->cx != width || pos->cy != height)) {
+                if (g_sizeMessagesLogged.fetch_add(1) < 40) {
+                    GVR_INFO("virtual window: the game sizes its window %dx%d; kept at %dx%d",
+                             pos->cx, pos->cy, width, height);
+                }
+                pos->cx = width;
+                pos->cy = height;
+                if (!(pos->flags & SWP_NOMOVE)) {
+                    // The game centres its window for the size it believes
+                    // in, which puts the real one off the screen.
+                    MONITORINFO monitor{sizeof(monitor)};
+                    if (::GetMonitorInfoW(::MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+                                          &monitor)) {
+                        const RECT& work = monitor.rcWork;
+                        pos->x = std::clamp(pos->x, static_cast<int>(work.left),
+                                            std::max(static_cast<int>(work.left),
+                                                     static_cast<int>(work.right) - width));
+                        pos->y = std::clamp(pos->y, static_cast<int>(work.top),
+                                            std::max(static_cast<int>(work.top),
+                                                     static_cast<int>(work.bottom) - height));
+                    }
+                }
+            }
+        }
+        if (known && message == WM_SIZE && wParam != SIZE_MINIMIZED) {
+            lParam = MAKELPARAM(virtualWidth, virtualHeight);
+        }
+        RECT client{};
+        if (known && message >= WM_MOUSEFIRST && message <= WM_MOUSELAST &&
+            message != WM_MOUSEWHEEL && message != WM_MOUSEHWHEEL &&
+            ::GetClientRect(window, &client) && client.right > 0 && client.bottom > 0) {
+            // Mouse positions in the virtual client area.
+            const int x = static_cast<short>(LOWORD(lParam)) * virtualWidth / client.right;
+            const int y = static_cast<short>(HIWORD(lParam)) * virtualHeight / client.bottom;
+            lParam = MAKELPARAM(x, y);
+        }
     }
     if (message == kReapplySize) {
         int width = 0;
@@ -231,6 +333,24 @@ void SizeWindowForRender(const DXGI_SWAP_CHAIN_DESC& desc) {
     if (lastTarget != width * 65536 + side) {  // a new size gets its own attempts
         lastTarget = width * 65536 + side;
         attempts = 0;
+    }
+    if (hooks12::WindowSpoofActive()) {
+        // The game's size is fixed for the session (window_spoof.cpp); a
+        // changed render size applies at the next start.
+        g_targetClientWidth = width;
+        g_targetClientHeight = side;
+        int sessionWidth = 0;
+        int sessionHeight = 0;
+        if (!hooks12::VirtualClientSize(&sessionWidth, &sessionHeight) ||
+            (desc.BufferDesc.Width == static_cast<UINT>(sessionWidth) &&
+             desc.BufferDesc.Height == static_cast<UINT>(sessionHeight))) {
+            return;
+        }
+        ++attempts;
+        GVR_INFO("virtual window: render %dx%d, swapchain %ux%u (attempt %d)", sessionWidth,
+                 sessionHeight, desc.BufferDesc.Width, desc.BufferDesc.Height, attempts);
+        ::PostMessageW(g_window, kReapplySize, 0, 0);
+        return;
     }
     RECT client{};
     if (!::GetClientRect(g_window, &client)) return;

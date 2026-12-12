@@ -8,6 +8,7 @@
 
 #include "hooks/dx12_hooks.h"
 #include "hooks/monitor_spoof.h"
+#include "hooks/window_spoof.h"
 #include "hooks/debug_output_mute.h"
 #include "common/crash_log.h"
 #include "common/util/log.h"
@@ -58,6 +59,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
                 fmvr::guides::InstallEarly();
             }
             fmvr::hooks12::InstallMonitorSpoof();
+            fmvr::hooks12::InstallWindowSpoof();
             if (fmvr::vr12::GetSettings().muteDebugOutput.load()) {
                 fmvr::hooks12::MuteGameDebugOutput();
             }

@@ -88,7 +88,14 @@ struct Settings {
     // Substitute the render size in the swapchain's ResizeBuffers.
     std::atomic<bool> resizeHook{false};
     // Report the render size as the monitor's size to the game.
-    std::atomic<bool> monitorSpoof{false};
+    std::atomic<bool> monitorSpoof{true};
+    // Which monitor queries are answered (bisection): 1 GetSystemMetrics,
+    // 2 GetMonitorInfo, 4 EnumDisplaySettings, 8 DXGI output description,
+    // 16 DXGI mode lists, 32 EnumDisplayMonitors.
+    std::atomic<int> monitorSpoofMask{20};
+    // Tell the game its window is the render size; the real window stays
+    // desktop-sized (hooks/window_spoof.h). Read at start-up.
+    std::atomic<bool> virtualWindow{true};
     // Silence the game's OutputDebugString (stalls with a stuck listener).
     std::atomic<bool> muteDebugOutput{true};
     // Multiplies the overlay's size (which already follows the resolution).

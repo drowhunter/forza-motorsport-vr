@@ -135,6 +135,12 @@ void LoadSettings() {
         if (std::strcmp(key, "mute_debug_output") == 0) {
             s.muteDebugOutput.store(value != 0.0f);
         }
+        if (std::strcmp(key, "virtual_window") == 0) {
+            s.virtualWindow.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "monitor_spoof_mask") == 0) {
+            s.monitorSpoofMask.store(static_cast<int>(value));
+        }
         if (std::strcmp(key, "monitor_spoof") == 0) {
             s.monitorSpoof.store(value != 0.0f);
         }
@@ -220,6 +226,7 @@ bool SaveSettings() {
     std::fprintf(file, "mirror_desktop = %d\n", s.mirrorDesktop.load() ? 1 : 0);
     std::fprintf(file, "run_unfocused = %d\n", s.runUnfocused.load() ? 1 : 0);
     std::fprintf(file, "window_size = %d\n", s.windowSize.load());
+    std::fprintf(file, "virtual_window = %d\n", s.virtualWindow.load() ? 1 : 0);
     std::fprintf(file, "key_menu = %d\n", s.keyMenu.load());
     std::fprintf(file, "menu_shortcut_version = 1\n");
     std::fprintf(file, "key_recentre = %d\n", s.keyRecentre.load());
