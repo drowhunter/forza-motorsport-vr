@@ -25,8 +25,14 @@ namespace {
 DWORD WINAPI InitThread(LPVOID) {
     using namespace fmvr;
 
-    log::Init(false);
-    log::SetMinLevel(log::Level::Trace);
+    // No log unless the ini asks for one (`log = 1`; on by default only in
+    // debug builds). Settings were loaded in DllMain.
+    if (vr12::GetSettings().logEnabled.load()) {
+        log::Init(false);
+        log::SetMinLevel(log::Level::Trace);
+    } else {
+        log::SetMinLevel(log::Level::Off);
+    }
     crashlog::Install();
 
     GVR_INFO("ForzaMotorsportVR %s starting in %ls", FMVR_VERSION, ProcessName().c_str());

@@ -90,4 +90,5 @@ Afterwards, please send `forzavr.log` from the game folder.
    and Alt+Up / Alt+Down do the same? Does the game also react to them?
 5. The race HUD is still in the corners (not fixed yet): no need to judge.
 
-Afterwards, please send `forzavr.log` from the game folder.
+Afterwards, please send `forzavr.log` from the game folder (written only
+with `log = 1` in forzavr.ini, set for these tests).

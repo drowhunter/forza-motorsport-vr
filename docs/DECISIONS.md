@@ -137,3 +137,8 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     defaults: Ctrl+Up/Down, Ctrl+Right/Left, Alt+Up/Down (user's choice for
     up, right, forward; the opposites added). Menu screen distance default
     1.9 m (user's choice).
+
+26. **No log in release builds unless asked for** (`log = 1` in
+    forzavr.ini, or the Debug tab's "Write forzavr.log", from the next
+    start). Debug builds log by default. With the log off nothing is
+    formatted. Test launches (`trial.sh`) write `log = 1`.

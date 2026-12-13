@@ -25,6 +25,7 @@ LARGE_INTEGER g_start{};
 constexpr long long kMaxLogBytes = 100ll * 1024 * 1024;
 long long g_logBytes = 0;
 std::atomic<bool> g_full{false};
+std::atomic<bool> g_open{false};  // a log file is open: nothing is formatted otherwise
 
 const char* LevelTag(Level level) {
     switch (level) {
@@ -73,6 +74,7 @@ void Init(bool allocateConsole) {
         }
     }
 
+    g_open.store(g_file != nullptr || g_console);
     if (g_file != nullptr) {
         std::fprintf(g_file, "ForzaMotorsportVR log -- host process %ls\n",
                      ProcessName().c_str());
@@ -82,6 +84,7 @@ void Init(bool allocateConsole) {
 
 void Shutdown() {
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_open.store(false);
     if (g_file != nullptr) {
         std::fflush(g_file);
         std::fclose(g_file);
@@ -107,7 +110,8 @@ Level ParseLevel(const std::string& text, Level fallback) {
 }
 
 void Writef(Level level, const char* format, ...) {
-    if (level < g_minLevel || g_full.load(std::memory_order_relaxed)) {
+    if (level < g_minLevel || g_full.load(std::memory_order_relaxed) ||
+        !g_open.load(std::memory_order_relaxed)) {
         return;
     }
 

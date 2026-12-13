@@ -1317,6 +1317,15 @@ void DrawMenu(const xr12::Stats& stats, const ImVec2& display) {
             if (ImGui::Checkbox("Developer keys (F1-F4 test poses, F11 frame survey)", &devKeys)) {
                 vr12::GetSettings().devKeys.store(devKeys);
             }
+            bool logEnabled = vr12::GetSettings().logEnabled.load();
+            if (ImGui::Checkbox("Write forzavr.log (from the next start)", &logEnabled)) {
+                vr12::GetSettings().logEnabled.store(logEnabled);
+                vr12::SaveSettings();
+            }
+            if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+                ImGui::SetTooltip("A diagnostic log in the game folder, for bug reports.\n"
+                                  "Same as log = 1 in forzavr.ini.");
+            }
             if (ImGui::Button("Save a picture of the 3D view")) {
                 xr12::RequestMark();
             }

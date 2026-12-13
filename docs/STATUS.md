@@ -25,7 +25,7 @@ _Last updated: 2026-12-12 (pad block, overlay pad navigation, F10 stall, pause m
 | HUD split | **Not working yet.** The race HUD is drawn to a render target whose view the game copies between descriptor heaps; the mod now follows those copies (not yet tested in a race). The 3-target RGBA8 "UI layer" holds something else; its split is switched off (ENGINE-NOTES "HUD, 2026-12-13") | [S] probes |
 | Seat buttons and hotkeys | Settings tab: Forward/Back, Up/Down, Right/Left, 1 cm a step, repeat while held; Hotkeys tab: Ctrl+Up/Down, Ctrl+Right/Left, Alt+Up/Down (modifier keys only with the game in front) | Built; [S] not run, [H] pending |
 | Loading screen | A new main view counts only once 6 s old (the next race's cockpit is rendered behind its loading screen) | [S] xrsim: no immersive blip at load |
-| Log | Limited logs can no longer wrap (5 fps and a 9 GB log after 25 min in run 7); the log stops at 100 MB | [S] build |
+| Log | Off in release builds unless `log = 1` (DECISIONS 26; xrsim: no file without it, written with it). Limited logs can no longer wrap (5 fps and a 9 GB log after 25 min in run 7); the log stops at 100 MB | [S] |
 | Installer | Not started | - |
 
 ## What is deployed

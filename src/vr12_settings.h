@@ -73,6 +73,13 @@ struct Settings {
     // Developer keys (F1-F4 test poses, F11 frame survey). Off by default so
     // they cannot clash with anything.
     std::atomic<bool> devKeys{false};
+    // forzavr.log (`log = 1`). Off by default in release builds, on in
+    // debug builds.
+#ifdef NDEBUG
+    std::atomic<bool> logEnabled{false};
+#else
+    std::atomic<bool> logEnabled{true};
+#endif
     // Camera seam probe (hooks/forza_camera_hook.cpp), read at start-up only.
     // 0: off. 1: hook the CPresentationCamera matrix setters and log what
     // they receive. 40-45: also apply the held developer test pose to the

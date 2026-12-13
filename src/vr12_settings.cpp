@@ -133,6 +133,9 @@ void LoadSettings() {
         if (std::strcmp(key, "block_input") == 0) {
             s.blockInput.store(value != 0.0f);
         }
+        if (std::strcmp(key, "log") == 0) {
+            s.logEnabled.store(value != 0.0f);
+        }
         if (std::strcmp(key, "dev_keys") == 0) {
             s.devKeys.store(value != 0.0f);
         }
@@ -259,6 +262,7 @@ bool SaveSettings() {
     std::fprintf(file, "pad_hold_toggles_hud = %d\n", s.padHoldTogglesHud.load() ? 1 : 0);
     std::fprintf(file, "recentre_on_start = %d\n", s.recentreOnStart.load() ? 1 : 0);
     std::fprintf(file, "block_input = %d\n", s.blockInput.load() ? 1 : 0);
+    std::fprintf(file, "log = %d\n", s.logEnabled.load() ? 1 : 0);
     std::fprintf(file, "dev_keys = %d\n", s.devKeys.load() ? 1 : 0);
     if (s.cameraProbe.load() != 0) {
         std::fprintf(file, "camera_probe = %d\n", s.cameraProbe.load());
