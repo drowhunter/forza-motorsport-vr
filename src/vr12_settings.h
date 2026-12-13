@@ -30,7 +30,7 @@ struct Settings {
     // the chosen colour is kept for later.
     std::atomic<bool> mixedReality{false};
     // The menu screen.
-    std::atomic<float> screenDistance{1.4f};  // metres ahead of the recentre origin
+    std::atomic<float> screenDistance{1.9f};  // metres ahead of the recentre origin
     std::atomic<float> screenWidth{3.0f};     // metres
     std::atomic<bool> showStats{false};
     // Show the 3D view in the desktop window while on track (default on). Off: with the HUD
@@ -51,6 +51,14 @@ struct Settings {
     std::atomic<int> keyResetCentre{0x76};  // F7
     std::atomic<int> keyToggleHud{0x77};    // F8
     std::atomic<int> keyPicture{0x78};      // F9: "Save a picture of the 3D view"
+    // Seat (driving position) steps. A key code may carry modifiers:
+    // + 0x100 Ctrl, + 0x200 Alt, + 0x400 Shift.
+    std::atomic<int> keySeatUp{0x126};       // Ctrl+Up
+    std::atomic<int> keySeatDown{0x128};     // Ctrl+Down
+    std::atomic<int> keySeatRight{0x127};    // Ctrl+Right
+    std::atomic<int> keySeatLeft{0x125};     // Ctrl+Left
+    std::atomic<int> keySeatForward{0x226};  // Alt+Up
+    std::atomic<int> keySeatBack{0x228};     // Alt+Down
     // Pressing both thumbsticks in also opens the menu.
     std::atomic<bool> padOpensMenu{true};
     // The left thumbstick pressed in and let go recentres; held in for one

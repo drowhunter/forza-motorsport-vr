@@ -333,6 +333,9 @@ const float* Probe(size_t index, void* self, const float* matrix, float* scratch
 // ---------------------------------------------------------------------------
 
 constexpr ULONGLONG kImmersiveTimeoutMs = 500;
+constexpr ULONGLONG kSettleMs = 1500;
+constexpr ULONGLONG kNewViewMs = 6000;
+std::atomic<ULONGLONG> g_mainViewSince{0};
 std::atomic<void*> g_mainView{nullptr};
 std::atomic<ULONGLONG> g_mainSeen{0};
 std::atomic<bool> g_immersive{false};
@@ -506,6 +509,7 @@ bool OnSeamCall(void* self, const float* matrix, float* scratch) {
     }
     void* previous = g_mainView.exchange(self);
     if (previous != self) {
+        g_mainViewSince.store(::GetTickCount64());
         float aspect = 0.0f;
         float fov = 0.0f;
         ReadFloat(self, 0x174, &aspect);
@@ -760,7 +764,25 @@ void Tick() {
     const ULONGLONG seen = cockpitOnly ? g_cockpitSeen.load() : g_mainSeen.load();
     const bool live = seen != 0 && ::GetTickCount64() - seen <= kImmersiveTimeoutMs;
     const bool paused = live && vr12::GetSettings().pauseScreen.load() && GamePaused();
-    const bool immersive = live && !paused;
+    // The loading screen before a race draws over a cockpit view the game
+    // renders for 0.3-0.6 s (run 7, Fujimi Kaido): immersive only once the
+    // view has been live for kSettleMs. Resuming from pause is immediate,
+    // because the view stays live under the pause menu.
+    static ULONGLONG liveSince = 0;
+    const ULONGLONG now = ::GetTickCount64();
+    if (!live) {
+        liveSince = 0;
+    } else if (liveSince == 0) {
+        liveSince = now;
+    }
+    const bool settled = live && now - liveSince >= kSettleMs;
+    // The next race's cockpit view is created and rendered while its
+    // loading screen is shown (2026-12-13: 1.6-4 s after the view appears;
+    // the loading picture is not in the game's UI layer, so it cannot be
+    // told apart): a new main view counts only once it is kNewViewMs old.
+    const ULONGLONG since = g_mainViewSince.load();
+    const bool established = since != 0 && now - since >= kNewViewMs;
+    const bool immersive = settled && established && !paused;
     if (immersive != g_immersive.exchange(immersive)) {
         GVR_INFO("camera: %s", immersive ? "main 3D view live -> immersive (head tracked)"
                                          : cockpitOnly ? "cockpit camera not rendered -> virtual screen" : "no main 3D view -> virtual screen");

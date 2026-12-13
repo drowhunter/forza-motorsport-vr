@@ -293,3 +293,29 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
 - [S] Rejected: "the view matrix stopped changing" (a car standing on the
   grid holds the same view for up to 2.6 s).
 
+## HUD, 2026-12-13
+
+Measured in xrsim races (2880x2880 render) with the mod's draw probes
+(`hud_probe`, Ctrl+F12 with `dev_keys`) and eye dumps.
+
+- The game records with **enhanced barriers** (ID3D12GraphicsCommandList7
+  ::Barrier, vtable 80); a hook there works.
+- A pass binds three targets, the first a full-size RGBA8 target, no depth
+  (survey "x3"). Its alpha is inverted: 1 where nothing is drawn
+  (`000000/ff` everywhere sampled, race and menus). It goes RENDER_TARGET
+  -> SHADER_RESOURCE once a frame. Copying and clearing it did **not**
+  remove the race HUD; it held a few small cockpit details. Not the HUD.
+- Skipping draws by target class: full-size R11G11B10 scene (all, or only
+  6-index quads), the 3-target pass, RGBA16F full-size, RGBA8 full-size,
+  half-size and other sizes all leave the HUD. Skipping draws to targets
+  whose view the mod never saw created **removes the HUD**. The game copies
+  render target views between heaps (CopyDescriptors / Simple); the mod
+  now carries view info through those copies. Not yet surveyed.
+- The loading picture (track map) is not in the 3-target UI layer either.
+
+## Loading screen, 2026-12-13
+
+The next race's main view (vertical FOV 72, the cockpit) is created and
+rendered while the loading screen shows: in xrsim live from 1.5 s after
+creation for ~4 s; run 7 (user) a 0.6 s and a 0.3 s blip. The cockpit
+test passes during it. Fixed by requiring a view to be 6 s old.

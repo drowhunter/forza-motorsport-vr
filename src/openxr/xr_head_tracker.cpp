@@ -219,6 +219,7 @@ struct Tracker {
     Chain chains[kChainCount];
     Microsoft::WRL::ComPtr<ID3D12Resource> optiOverlayInFlight;
     HudAlphaPass hudAlphaPass;
+    HudAlphaPass hudLayerPass{true};
     AfwPlugin afwPlugin;
     Microsoft::WRL::ComPtr<ID3D12CommandAllocator> afwRestoreAllocator;
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> afwRestoreList;
@@ -753,6 +754,38 @@ struct Tracker {
         return drawn;
     }
 
+    // Forza's HUD layer (in COPY_DEST, left in it) into the HUD swapchain,
+    // with its inverted alpha turned the right way round.
+    bool RenderHudLayer(ID3D12Resource* hud, Chain& chain) {
+        bool drawn = false;
+        if (EnsureCopyObjects() && EnsureSwapchain(chain, hud->GetDesc())) {
+            uint32_t index = 0;
+            XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+            wait.timeout = XR_INFINITE_DURATION;
+            if (XR_SUCCEEDED(xrAcquireSwapchainImage(chain.handle, nullptr, &index))) {
+                if (XR_SUCCEEDED(xrWaitSwapchainImage(chain.handle, &wait))) {
+                    if (fence->GetCompletedValue() < fenceValue) {
+                        fence->SetEventOnCompletion(fenceValue, fenceEvent);
+                        ::WaitForSingleObject(fenceEvent, 1000);
+                    }
+                    allocator->Reset();
+                    list->Reset(allocator, nullptr);
+                    drawn = hudLayerPass.Record(g_device, list, hud, chain.images[index].texture,
+                                                chain.format, D3D12_RESOURCE_STATE_COPY_DEST);
+                    list->Close();
+                    if (drawn) {
+                        ID3D12CommandList* lists[] = {list};
+                        g_queue->ExecuteCommandLists(1, lists);
+                        g_queue->Signal(fence, ++fenceValue);
+                    }
+                }
+                XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+                xrReleaseSwapchainImage(chain.handle, &release);
+            }
+        }
+        return drawn;
+    }
+
     // Copies `source` (currently in `sourceState`, and left in it) into the
     // next image of a headset swapchain.
     bool CopyTexture(ID3D12Resource* backbuffer, D3D12_RESOURCE_STATES sourceState, Chain& chain) {
@@ -808,6 +841,60 @@ struct Tracker {
             }
         }
         return copied;
+    }
+
+    // Forza's HUD layer (hooks12::TakeHudTexture): the backbuffer holds the
+    // scene alone, copied here into a texture of our own so the rest of the
+    // frame treats it as a split scene (COPY_DEST between uses).
+    ID3D12Resource* ownScene = nullptr;
+    D3D12_RESOURCE_DESC ownSceneDesc{};
+    ID3D12Resource* SceneFromBackbuffer(IDXGISwapChain* gameSwapChain) {
+        IDXGISwapChain3* swapChain3 = nullptr;
+        if (!EnsureCopyObjects() || FAILED(gameSwapChain->QueryInterface(IID_PPV_ARGS(&swapChain3)))) {
+            return nullptr;
+        }
+        ID3D12Resource* backbuffer = nullptr;
+        swapChain3->GetBuffer(swapChain3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&backbuffer));
+        swapChain3->Release();
+        if (backbuffer == nullptr) {
+            return nullptr;
+        }
+        const D3D12_RESOURCE_DESC desc = backbuffer->GetDesc();
+        if (ownScene == nullptr || ownSceneDesc.Width != desc.Width ||
+            ownSceneDesc.Height != desc.Height || ownSceneDesc.Format != desc.Format) {
+            ownScene = nullptr;  // leaked: a frame in flight may still use it
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+            D3D12_RESOURCE_DESC sceneDesc = desc;
+            sceneDesc.Flags = D3D12_RESOURCE_FLAG_NONE;
+            if (FAILED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &sceneDesc,
+                                                         D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                         IID_PPV_ARGS(&ownScene)))) {
+                ownScene = nullptr;
+                backbuffer->Release();
+                return nullptr;
+            }
+            ownSceneDesc = desc;
+        }
+        if (fence->GetCompletedValue() < fenceValue) {
+            fence->SetEventOnCompletion(fenceValue, fenceEvent);
+            ::WaitForSingleObject(fenceEvent, 1000);
+        }
+        allocator->Reset();
+        list->Reset(allocator, nullptr);
+        D3D12_RESOURCE_BARRIER toCopy =
+            Transition(backbuffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->ResourceBarrier(1, &toCopy);
+        list->CopyResource(ownScene, backbuffer);
+        D3D12_RESOURCE_BARRIER back =
+            Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT);
+        list->ResourceBarrier(1, &back);
+        list->Close();
+        ID3D12CommandList* lists[] = {list};
+        g_queue->ExecuteCommandLists(1, lists);
+        g_queue->Signal(fence, ++fenceValue);
+        backbuffer->Release();
+        return ownScene;
     }
 
     // Diagnostic (F11 while the HUD is split): what did the game's HUD pass
@@ -1276,6 +1363,13 @@ struct Tracker {
         bool fullScreenUi = false;
         ID3D12Resource* splitScene =
             static_cast<ID3D12Resource*>(hooks12::TakeSplitSceneTexture(&fullScreenUi));
+        ID3D12Resource* hudLayer = static_cast<ID3D12Resource*>(hooks12::TakeHudTexture());
+        if (splitScene == nullptr && hudLayer != nullptr) {
+            splitScene = SceneFromBackbuffer(gameSwapChain);
+            if (splitScene == nullptr) hudLayer = nullptr;
+        } else {
+            hudLayer = nullptr;
+        }
         static bool probeKeyDown = false;
         const bool probeKey =
             vr12::GetSettings().devKeys.load() && (::GetAsyncKeyState(VK_F11) & 0x8000) != 0;
@@ -1441,7 +1535,9 @@ struct Tracker {
                 const int hudMode = settings.hudMode.load();
                 const bool showPanel = fullScreenUi || hudMode == 1;
                 if (splitScene != nullptr && showPanel &&
-                    RenderHud(gameSwapChain, chains[kHud])) {
+                    (hudLayer != nullptr
+                         ? RenderHudLayer(hudLayer, chains[kHud])
+                         : RenderHud(gameSwapChain, chains[kHud]))) {
                     using namespace xrmath;
                     const Chain& chain = chains[kHud];
                     const float width =
@@ -1790,6 +1886,10 @@ bool WantHudSplit() {
     // Unlocked reads of two flags: a frame of disagreement is harmless.
     return g_immersive.load() && g_tracker.running && g_headsetActive.load() &&
            vr12::GetSettings().hudMode.load() != 0;
+}
+
+bool WantUiWatch() {
+    return g_tracker.running && g_headsetActive.load();
 }
 
 void SetImmersive(bool immersive) {

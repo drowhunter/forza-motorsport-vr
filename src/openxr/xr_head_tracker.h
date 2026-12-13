@@ -85,6 +85,8 @@ void RequestMark();
 // True while the HUD should be lifted out of the frame: on track, headset
 // running, and the HUD mode is "panel" or "hidden".
 bool WantHudSplit();
+// The headset is in use: watch the game's UI layer (full-screen UI test).
+bool WantUiWatch();
 
 // For the overlay's performance readout. Times are smoothed milliseconds.
 struct Stats {

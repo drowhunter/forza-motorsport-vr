@@ -23,7 +23,7 @@ std::atomic<bool> g_active{false};
 std::atomic<int> g_logged{0};
 
 bool LogThis() {
-    return g_logged.fetch_add(1, std::memory_order_relaxed) < 30;
+    return fmvr::log::CountCall(g_logged) < 30;
 }
 
 BOOL WINAPI GetClientRectDetour(HWND window, LPRECT rect) {

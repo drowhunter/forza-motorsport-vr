@@ -1,4 +1,5 @@
-"""key.py KEY[,KEY...] [hold_s] -- send scan-coded key presses to the foreground window."""
+"""key.py KEY[,KEY...] [hold_s] -- send scan-coded key presses to the foreground window.
+A key may carry modifiers: ctrl+up, alt+down, shift+f5."""
 import ctypes, sys, time
 from ctypes import wintypes
 u = ctypes.WinDLL("user32", use_last_error=True)
@@ -10,9 +11,13 @@ VK = {"enter": (0x0D, 0x1C), "esc": (0x1B, 0x01), "up": (0x26, 0x48, 1), "down":
       "f9": (0x78, 0x43), "f10": (0x79, 0x44), "f11": (0x7A, 0x57), "f12": (0x7B, 0x58), "backspace": (0x08, 0x0E), "pgup": (0x21, 0x49, 1),
       "pgdn": (0x22, 0x51, 1), "home": (0x24, 0x47, 1), "end": (0x23, 0x4F, 1), "1": (0x31, 0x02),
       "2": (0x32, 0x03), "3": (0x33, 0x04), "4": (0x34, 0x05), "5": (0x35, 0x06), "]": (0xDD, 0x1B), "[": (0xDB, 0x1A)}
+MOD = {"ctrl": (0x11, 0x1D), "alt": (0x12, 0x38), "shift": (0x10, 0x2A)}
 def press(name, hold):
+    *mods, name = name.split("+")
+    for m in mods: u.keybd_event(MOD[m][0], MOD[m][1], 0, 0)
     e = VK[name]; vk, sc = e[0], e[1]; ext = 1 if len(e) > 2 else 0
     u.keybd_event(vk, sc, ext, 0); time.sleep(hold); u.keybd_event(vk, sc, ext | 2, 0)
+    for m in reversed(mods): u.keybd_event(MOD[m][0], MOD[m][1], 2, 0)
 hold = float(sys.argv[2]) if len(sys.argv) > 2 else 0.3
 for k in sys.argv[1].split(","):
     press(k.strip().lower(), hold); time.sleep(0.9)

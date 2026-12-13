@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <string>
 
 namespace fmvr::log {
@@ -17,6 +18,17 @@ void Writef(Level level, const char* format, ...);
 
 // Formats an HRESULT as "0x80070005 (Access is denied)".
 std::string FormatHresult(long hr);
+
+// Counts calls for a limited log ("log the first N"): returns the count
+// before this call, and stops counting at 1 << 20 so a hook that runs
+// millions of times a second never wraps the counter back below the limit
+// (a wrapped counter logged every call: 5 fps and a 9 GB log after ~25 min).
+template <typename T>
+inline T CountCall(std::atomic<T>& counter) {
+    const T seen = counter.load(std::memory_order_relaxed);
+    if (seen >= static_cast<T>(1 << 20)) return seen;
+    return counter.fetch_add(1, std::memory_order_relaxed);
+}
 
 }  // namespace fmvr::log
 

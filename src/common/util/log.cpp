@@ -6,6 +6,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <atomic>
 #include <mutex>
 
 #include "common/util/paths.h"
@@ -19,6 +20,11 @@ bool g_console = false;
 Level g_minLevel = Level::Info;
 LARGE_INTEGER g_frequency{};
 LARGE_INTEGER g_start{};
+// The log stops at this size with one closing line: a runaway logger then
+// costs the frame rate nothing more than a check.
+constexpr long long kMaxLogBytes = 100ll * 1024 * 1024;
+long long g_logBytes = 0;
+std::atomic<bool> g_full{false};
 
 const char* LevelTag(Level level) {
     switch (level) {
@@ -101,7 +107,7 @@ Level ParseLevel(const std::string& text, Level fallback) {
 }
 
 void Writef(Level level, const char* format, ...) {
-    if (level < g_minLevel) {
+    if (level < g_minLevel || g_full.load(std::memory_order_relaxed)) {
         return;
     }
 
@@ -121,7 +127,17 @@ void Writef(Level level, const char* format, ...) {
     }
 
     std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_file != nullptr && g_logBytes >= kMaxLogBytes) {
+        return;
+    }
     if (g_file != nullptr) {
+        g_logBytes += written;
+        if (g_logBytes >= kMaxLogBytes) {
+            std::fputs("[log] 100 MB reached: nothing more is logged this session\n", g_file);
+            std::fflush(g_file);
+            g_full.store(true, std::memory_order_relaxed);
+            return;
+        }
         std::fputs(line, g_file);
         // Flushed every line on purpose: when the game hard-crashes, the tail
         // of the log is the only evidence of what we were doing.

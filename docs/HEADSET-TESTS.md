@@ -78,3 +78,16 @@ Only one controller connected. Cockpit view, Free Play > Quick Event.
 6. Did the game ever freeze when you pressed F10?
 
 Afterwards, please send `forzavr.log` from the game folder.
+
+## Round 4 (2026-12-13, after headset run 7)
+
+1. Race for 30 minutes or more. Does the frame rate stay steady?
+2. Race and Free Play into Fujimi Kaido: is the loading screen ever head
+   locked now? (Head tracking may start a few seconds late at the start.)
+3. Settings tab: do the Seat Forward / Back, Up / Down, Right / Left
+   buttons move your view the right way, 1 cm a click?
+4. With the game in front: do Ctrl+Up / Ctrl+Down, Ctrl+Right / Ctrl+Left
+   and Alt+Up / Alt+Down do the same? Does the game also react to them?
+5. The race HUD is still in the corners (not fixed yet): no need to judge.
+
+Afterwards, please send `forzavr.log` from the game folder.

@@ -75,7 +75,7 @@ HRESULT WINAPI RoGetActivationFactoryDetour(void* classId, REFIID iid, void** fa
     using PFN_RawBuffer = const wchar_t*(WINAPI*)(void*, UINT32*);
     static const auto rawBuffer = reinterpret_cast<PFN_RawBuffer>(::GetProcAddress(
         ::GetModuleHandleW(L"combase.dll"), "WindowsGetStringRawBuffer"));
-    if (rawBuffer != nullptr && logged.fetch_add(1) < 40) {
+    if (rawBuffer != nullptr && fmvr::log::CountCall(logged) < 40) {
         UINT32 length = 0;
         const wchar_t* text = rawBuffer(classId, &length);
         GVR_INFO("game activates %ls", text != nullptr ? text : L"?");
@@ -105,14 +105,14 @@ FARPROC OnGameGetProcAddress(HMODULE module, const char* name, FARPROC real) {
     if (IS_INTRESOURCE(name)) {
         if (!xinput) return real;
         const auto ordinal = static_cast<unsigned>(reinterpret_cast<uintptr_t>(name));
-        if (logged.fetch_add(1) < 60) GVR_INFO("game looks up XInput ordinal %u", ordinal);
+        if (fmvr::log::CountCall(logged) < 60) GVR_INFO("game looks up XInput ordinal %u", ordinal);
         if (ordinal == 100) {
             g_gameGetStateEx = reinterpret_cast<PFN_XInputGetState>(real);
             return reinterpret_cast<FARPROC>(&GameGetStateExDetour);
         }
         return real;
     }
-    if (Interesting(name) && logged.fetch_add(1) < 60) {
+    if (Interesting(name) && fmvr::log::CountCall(logged) < 60) {
         GVR_INFO("game looks up %s", name);
     }
     if (std::strcmp(name, "RoGetActivationFactory") == 0) {

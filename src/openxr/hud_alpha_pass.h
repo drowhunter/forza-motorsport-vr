@@ -17,11 +17,17 @@ namespace fmvr::xr12 {
 // One instance, used from the present thread only.
 class HudAlphaPass {
 public:
+    // inverseAlpha: the source carries its own alpha as "scene shows
+    // through" (Forza's UI layer); the pass writes 1 - a instead of
+    // inventing alpha from brightness.
+    explicit HudAlphaPass(bool inverseAlpha = false) : inverseAlpha_(inverseAlpha) {}
+
     // Records the pass on `list`. `backbuffer` must be in the PRESENT state
     // and is left in it; `target` must be in RENDER_TARGET and is left in it.
     // False if the pass could not be set up (logged once).
     bool Record(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12Resource* backbuffer,
-                ID3D12Resource* target, DXGI_FORMAT targetFormat);
+                ID3D12Resource* target, DXGI_FORMAT targetFormat,
+                D3D12_RESOURCE_STATES sourceState = D3D12_RESOURCE_STATE_PRESENT);
 
 private:
     bool EnsurePipeline(ID3D12Device* device, DXGI_FORMAT targetFormat);
@@ -37,6 +43,7 @@ private:
     ID3D12Resource* copy_ = nullptr;
     D3D12_RESOURCE_DESC copyDesc_{};
     bool failed_ = false;
+    bool inverseAlpha_ = false;
 };
 
 }  // namespace fmvr::xr12

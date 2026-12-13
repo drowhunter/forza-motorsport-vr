@@ -119,3 +119,21 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     resolution (render heights when the headset's FOV is unknown). A saved
     size that matches no entry is listed as "custom". Picking an entry
     applies, saves and asks for a restart at once.
+
+23. **Limited logs count with a saturating counter** (`log::CountCall`,
+    stops at 2^20) and the log stops at 100 MB. A plain `fetch_add` on an
+    int wrapped after 2^31 hook calls (~25 min) and logged every call.
+
+24. **A new main view counts as the race only once it is 6 s old**, plus
+    1.5 s of being live. Rejected: the game's UI layer covering the screen
+    (the loading picture is not in it) and a settle time alone (the blip
+    lasted up to 4 s). Cost: up to 6 s of virtual screen at the start of a
+    race whose view is created at the start.
+
+25. **Hotkeys may carry Ctrl / Alt / Shift** (low byte the key, + 0x100
+    Ctrl, 0x200 Alt, 0x400 Shift; old values stay valid). A hotkey with
+    modifiers needs exactly those held and the game's window in front, so
+    Ctrl/Alt + arrows do not move the seat while typing elsewhere. Seat
+    defaults: Ctrl+Up/Down, Ctrl+Right/Left, Alt+Up/Down (user's choice for
+    up, right, forward; the opposites added). Menu screen distance default
+    1.9 m (user's choice).

@@ -221,7 +221,7 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
             int height = 0;
             if (!(pos->flags & SWP_NOSIZE) && DesktopWindowExtent(window, &width, &height) &&
                 (pos->cx != width || pos->cy != height)) {
-                if (g_sizeMessagesLogged.fetch_add(1) < 40) {
+                if (fmvr::log::CountCall(g_sizeMessagesLogged) < 40) {
                     GVR_INFO("virtual window: the game sizes its window %dx%d; kept at %dx%d",
                              pos->cx, pos->cy, width, height);
                 }
@@ -275,12 +275,12 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
     if (g_allowLargeWindow && message == WM_SIZE && wParam != SIZE_MINIMIZED) {
         const int width = LOWORD(lParam);
         const int height = HIWORD(lParam);
-        if (g_sizeMessagesLogged.fetch_add(1) < 40) {
+        if (fmvr::log::CountCall(g_sizeMessagesLogged) < 40) {
             GVR_INFO("overlay: WM_SIZE %d x %d (type %llu)", width, height,
                      static_cast<unsigned long long>(wParam));
         }
         if ((width != g_targetClientWidth || height != g_targetClientHeight) &&
-            g_targetClientWidth > 0 && g_reapplied.fetch_add(1) < kMaxReapplies) {
+            g_targetClientWidth > 0 && fmvr::log::CountCall(g_reapplied) < kMaxReapplies) {
             ::PostMessageW(window, kReapplySize, 0, 0);
         }
     }
@@ -503,8 +503,20 @@ enum HotkeyId {
     kKeyResetCentre,
     kKeyToggleHud,
     kKeyPicture,
+    kKeySeatUp,
+    kKeySeatDown,
+    kKeySeatRight,
+    kKeySeatLeft,
+    kKeySeatForward,
+    kKeySeatBack,
     kHotkeyCount
 };
+
+// A hotkey is a virtual-key code in the low byte plus modifier bits.
+constexpr int kCtrl = 0x100;
+constexpr int kAlt = 0x200;
+constexpr int kShift = 0x400;
+constexpr int kModifiers = kCtrl | kAlt | kShift;
 
 struct Hotkey {
     const char* action;
@@ -522,6 +534,12 @@ Hotkey* Hotkeys() {
         {"Reset center", &s.keyResetCentre, VK_F7, false},
         {"Show / hide the race HUD", &s.keyToggleHud, VK_F8, false},
         {"Save a picture of the 3D view", &s.keyPicture, VK_F9, false},
+        {"Seat up", &s.keySeatUp, kCtrl | VK_UP, false},
+        {"Seat down", &s.keySeatDown, kCtrl | VK_DOWN, false},
+        {"Seat right", &s.keySeatRight, kCtrl | VK_RIGHT, false},
+        {"Seat left", &s.keySeatLeft, kCtrl | VK_LEFT, false},
+        {"Seat forward", &s.keySeatForward, kAlt | VK_UP, false},
+        {"Seat back", &s.keySeatBack, kAlt | VK_DOWN, false},
     };
     return keys;
 }
@@ -530,7 +548,7 @@ bool IsModHotkey(int vk) {
     if (vk == 0) return false;
     const Hotkey* keys = Hotkeys();
     for (int i = 0; i < kHotkeyCount; ++i) {
-        if (keys[i].key->load() == vk) return true;
+        if ((keys[i].key->load() & 0xFF) == vk) return true;
     }
     return false;
 }
@@ -542,6 +560,26 @@ bool KeyIsDown(int vk) {
     return vk != 0 && (::GetAsyncKeyState(vk) & 0x8000) != 0;
 }
 
+int HeldModifiers() {
+    return (KeyIsDown(VK_CONTROL) ? kCtrl : 0) | (KeyIsDown(VK_MENU) ? kAlt : 0) |
+           (KeyIsDown(VK_SHIFT) ? kShift : 0);
+}
+
+bool GameWindowInFront() {
+    DWORD process = 0;
+    ::GetWindowThreadProcessId(::GetForegroundWindow(), &process);
+    return process == ::GetCurrentProcessId();
+}
+
+// A hotkey with modifiers needs exactly those held, and the game's window in
+// front (Ctrl / Alt + arrows are text-editing keys elsewhere); one without
+// ignores the modifiers.
+bool ComboDown(int combo) {
+    if (!KeyIsDown(combo & 0xFF)) return false;
+    const int modifiers = combo & kModifiers;
+    return modifiers == 0 || (HeldModifiers() == modifiers && GameWindowInFront());
+}
+
 int EffectiveMenuKey() {
     return Hotkeys()[kKeyMenu].key->load();
 }
@@ -550,17 +588,22 @@ int EffectiveMenuKey() {
 bool HotkeyPressed(HotkeyId id) {
     Hotkey& hotkey = Hotkeys()[id];
     const int configured = hotkey.key->load();
-    const bool down = KeyIsDown(id == kKeyMenu ? EffectiveMenuKey() : configured);
+    const bool down = ComboDown(id == kKeyMenu ? EffectiveMenuKey() : configured);
     const bool pressed = down && !hotkey.down && g_rebinding < 0;
     hotkey.down = down;
     return pressed;
 }
 
 // "Home", "Page Down", "F5"... as Windows names the key; "none" if unbound.
-std::string KeyName(int vk) {
-    if (vk == 0) {
+std::string KeyName(int combo) {
+    if (combo == 0) {
         return "none";
     }
+    std::string prefix;
+    if (combo & kCtrl) prefix += "Ctrl+";
+    if (combo & kAlt) prefix += "Alt+";
+    if (combo & kShift) prefix += "Shift+";
+    const int vk = combo & 0xFF;
     UINT scan = ::MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC);
     // The navigation cluster shares scan codes with the numeric keypad and
     // is told apart by the "extended" bit.
@@ -575,10 +618,10 @@ std::string KeyName(int vk) {
     }
     char name[64] = {};
     if (scan != 0 && ::GetKeyNameTextA(static_cast<LONG>(scan << 16), name, sizeof(name)) > 0) {
-        return name;
+        return prefix + name;
     }
     std::snprintf(name, sizeof(name), "Key 0x%02X", vk);
-    return name;
+    return prefix + name;
 }
 
 std::string HotkeyName(HotkeyId id) {
@@ -798,9 +841,9 @@ void PollLeftStick(bool allow = true) {
 void PollCenterKey(bool allow = true) {
     static CenterGesture gesture;
     const int key = vr12::GetSettings().keyRecentre.load();
-    const bool down = KeyIsDown(key);
+    const bool down = ComboDown(key);
     const auto events = gesture.Update(key, down, ::GetTickCount64(),
-        allow && key > 0 && key < 256 && g_rebinding < 0 && g_centerHoldSource <= 0);
+        allow && key > 0 && g_rebinding < 0 && g_centerHoldSource <= 0);
     if (events.capture && CaptureCenter()) {
         g_centerHoldSource = 0;
         g_centreGuide = CentreGuide::HoldSitBack;
@@ -1041,13 +1084,14 @@ void DrawHotkeysTab() {
                 continue;
             }
             if (vk != VK_ESCAPE) {
+                const int combo = vk | HeldModifiers();
                 // One key, one action: take it away from any other.
                 for (int i = 0; i < kHotkeyCount; ++i) {
-                    if (i != g_rebinding && hotkeys[i].key->load() == vk) {
+                    if (i != g_rebinding && hotkeys[i].key->load() == combo) {
                         hotkeys[i].key->store(0);
                     }
                 }
-                hotkeys[g_rebinding].key->store(vk);
+                hotkeys[g_rebinding].key->store(combo);
                 hotkeys[g_rebinding].down = true;  // do not fire on this very press
                 vr12::SaveSettings();
             }
@@ -1056,7 +1100,8 @@ void DrawHotkeysTab() {
         }
     }
 
-    ImGui::TextWrapped("Click a key to change it, then press the new key. Esc cancels.");
+    ImGui::TextWrapped("Click a key to change it, then press the new key, with Ctrl, Alt "
+                       "or Shift if wanted. Esc cancels.");
     ImGui::Spacing();
     if (ImGui::BeginTable("##hotkeys", 3, ImGuiTableFlags_SizingStretchProp)) {
         for (int i = 0; i < kHotkeyCount; ++i) {
@@ -1421,6 +1466,102 @@ void DrawRenderSize(const xr12::Stats& stats) {
     }
 }
 
+// Seat (driving position) steps: buttons on the Settings tab and hotkeys,
+// both repeating while held. seat_x is right, seat_y up, seat_z back.
+constexpr float kSeatStep = 0.01f;  // metres
+
+void StepSeat(int axis, float delta) {
+    vr12::Settings& settings = vr12::GetSettings();
+    std::atomic<float>* value = axis == 0 ? &settings.seatX
+                                : axis == 1 ? &settings.seatY
+                                            : &settings.seatZ;
+    value->store(std::clamp(value->load() + delta, -2.0f, 2.0f));
+}
+
+void DrawSeatButtons() {
+    struct Step {
+        const char* text;
+        HotkeyId key;
+        const char* id;
+        int axis;
+        float delta;
+    };
+    static const Step steps[] = {
+        {"Forward", kKeySeatForward, "seatfwd", 2, -kSeatStep},
+        {"Back", kKeySeatBack, "seatback", 2, kSeatStep},
+        {"Up", kKeySeatUp, "seatup", 1, kSeatStep},
+        {"Down", kKeySeatDown, "seatdown", 1, -kSeatStep},
+        {"Right", kKeySeatRight, "seatright", 0, kSeatStep},
+        {"Left", kKeySeatLeft, "seatleft", 0, -kSeatStep},
+    };
+    bool changed = false;
+    static bool held = false;
+    bool anyActive = false;
+    ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
+    for (size_t i = 0; i < std::size(steps); ++i) {
+        // One row per axis: "Seat" + the two directions.
+        if (i % 2 == 0) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Seat");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(Labelled(steps[i].text, steps[i].key, steps[i].id).c_str())) {
+            StepSeat(steps[i].axis, steps[i].delta);
+            changed = true;
+        }
+        anyActive |= ImGui::IsItemActive();
+    }
+    ImGui::PopItemFlag();
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Moves your view 1 cm per click (hold to repeat).");
+    }
+    if (changed) held = true;
+    if (held && !anyActive) {
+        held = false;
+        vr12::SaveSettings();
+    }
+}
+
+// The seat hotkeys: a step on the press, then repeating after 0.4 s.
+void PollSeatKeys() {
+    static const struct {
+        HotkeyId key;
+        int axis;
+        float delta;
+    } keys[] = {
+        {kKeySeatUp, 1, kSeatStep},       {kKeySeatDown, 1, -kSeatStep},
+        {kKeySeatRight, 0, kSeatStep},    {kKeySeatLeft, 0, -kSeatStep},
+        {kKeySeatForward, 2, -kSeatStep}, {kKeySeatBack, 2, kSeatStep},
+    };
+    static ULONGLONG downSince[std::size(keys)] = {};
+    static ULONGLONG lastStep[std::size(keys)] = {};
+    static bool dirty = false;
+    const ULONGLONG now = ::GetTickCount64();
+    bool anyDown = false;
+    for (size_t i = 0; i < std::size(keys); ++i) {
+        const int combo = Hotkeys()[keys[i].key].key->load();
+        const bool down = combo != 0 && g_rebinding < 0 && ComboDown(combo);
+        anyDown |= down;
+        if (!down) {
+            downSince[i] = 0;
+            continue;
+        }
+        if (downSince[i] == 0) {
+            downSince[i] = lastStep[i] = now;
+            StepSeat(keys[i].axis, keys[i].delta);
+            dirty = true;
+        } else if (now - downSince[i] >= 400 && now - lastStep[i] >= 50) {
+            lastStep[i] = now;
+            StepSeat(keys[i].axis, keys[i].delta);
+            dirty = true;
+        }
+    }
+    if (dirty && !anyDown) {
+        dirty = false;
+        vr12::SaveSettings();
+    }
+}
+
 void DrawSettingsTab(const xr12::Stats& stats) {
     vr12::Settings& settings = vr12::GetSettings();
     ImGui::Text("Headset: %s", !stats.sessionRunning ? "not active"
@@ -1456,8 +1597,9 @@ void DrawSettingsTab(const xr12::Stats& stats) {
     if (ImGui::Button(Labelled("Reset center", kKeyResetCentre, "resetcentre").c_str())) {
         OnResetCentrePressed();
     }
-    ImGui::Text("Driving position offset: %.2f right, %.2f up, %.2f back (m)",
-                settings.seatX.load(), settings.seatY.load(), settings.seatZ.load());
+    ImGui::Text("Driving position offset: %.2f right, %.2f up, %.2f forward (m)",
+                settings.seatX.load(), settings.seatY.load(), -settings.seatZ.load());
+    DrawSeatButtons();
     bool recentreOnStart = settings.recentreOnStart.load();
     if (ImGui::Checkbox("Recenter automatically when the game starts", &recentreOnStart)) {
         settings.recentreOnStart.store(recentreOnStart);
@@ -1557,7 +1699,7 @@ void DrawSettingsTab(const xr12::Stats& stats) {
 // menu is.
 void DrawUiTab() {
     vr12::Settings& settings = vr12::GetSettings();
-    SliderWithInput("Menu screen distance (m)", settings.screenDistance, 1.4f, 0.8f, 6.0f, "%.2f");
+    SliderWithInput("Menu screen distance (m)", settings.screenDistance, 1.9f, 0.8f, 6.0f, "%.2f");
     SliderWithInput("Menu screen width (m)", settings.screenWidth, 3.0f, 1.0f, 8.0f, "%.2f");
     SliderWithInput("Menu size", settings.menuScale, 1.0f, 0.4f, 2.0f, "%.2f");
 
@@ -1782,6 +1924,13 @@ void RenderOverlay(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
         hooks12::RequestHudSurvey();
     }
     surveyKeyDown = surveyKey;
+    static bool probeKeyDown = false;
+    const bool probeKey = vr12::GetSettings().devKeys.load() && KeyIsDown(VK_CONTROL) &&
+                          KeyIsDown(VK_F12);
+    if (probeKey && !probeKeyDown) {
+        hooks12::CycleHudProbe();
+    }
+    probeKeyDown = probeKey;
 
     PollCenterKey();
     if (HotkeyPressed(kKeySetCentre)) {
@@ -1795,6 +1944,7 @@ void RenderOverlay(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
     if (HotkeyPressed(kKeyToggleHud)) {
         OnToggleHudPressed();
     }
+    PollSeatKeys();
     if (HotkeyPressed(kKeyPicture)) {
         xr12::RequestMark();
     }

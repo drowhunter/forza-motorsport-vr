@@ -31,8 +31,16 @@ VsOut VsMain(uint id : SV_VertexID) {
 }
 
 float4 PsMain(VsOut i) : SV_Target {
+#ifdef INVERSE_ALPHA
+    // Forza's UI layer: colour premultiplied, alpha = how much of the scene
+    // shows through (final = scene * a + colour).
+    float4 t = hud.SampleLevel(pointSampler, i.uv, 0);
+    float3 c = t.rgb;
+    float a = 1.0 - t.a;
+#else
     float3 c = hud.SampleLevel(pointSampler, i.uv, 0).rgb;
     float a = saturate(max(c.r, max(c.g, c.b)) * 4.0);
+#endif
 #ifdef SRGB_TARGET
     c = pow(c, 2.2);
 #endif
@@ -44,8 +52,9 @@ bool IsSrgb(DXGI_FORMAT format) {
     return format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 }
 
-ID3DBlob* Compile(const char* entry, const char* target, bool srgb) {
+ID3DBlob* Compile(const char* entry, const char* target, bool srgb, bool inverseAlpha = false) {
     const D3D_SHADER_MACRO macros[] = {{srgb ? "SRGB_TARGET" : "LINEAR_TARGET", "1"},
+                                       {inverseAlpha ? "INVERSE_ALPHA" : "BRIGHTNESS_ALPHA", "1"},
                                        {nullptr, nullptr}};
     ID3DBlob* code = nullptr;
     ID3DBlob* errors = nullptr;
@@ -105,7 +114,7 @@ bool HudAlphaPass::EnsurePipeline(ID3D12Device* device, DXGI_FORMAT targetFormat
     }
 
     ID3DBlob* vs = Compile("VsMain", "vs_5_0", IsSrgb(targetFormat));
-    ID3DBlob* ps = Compile("PsMain", "ps_5_0", IsSrgb(targetFormat));
+    ID3DBlob* ps = Compile("PsMain", "ps_5_0", IsSrgb(targetFormat), inverseAlpha_);
     bool ok = false;
     if (vs != nullptr && ps != nullptr) {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
@@ -157,7 +166,7 @@ bool HudAlphaPass::EnsureCopy(ID3D12Device* device, const D3D12_RESOURCE_DESC& b
 
 bool HudAlphaPass::Record(ID3D12Device* device, ID3D12GraphicsCommandList* list,
                           ID3D12Resource* backbuffer, ID3D12Resource* target,
-                          DXGI_FORMAT targetFormat) {
+                          DXGI_FORMAT targetFormat, D3D12_RESOURCE_STATES sourceState) {
     if (failed_) {
         return false;
     }
@@ -169,11 +178,11 @@ bool HudAlphaPass::Record(ID3D12Device* device, ID3D12GraphicsCommandList* list,
     }
 
     D3D12_RESOURCE_BARRIER barrier =
-        Transition(backbuffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Transition(backbuffer, sourceState, D3D12_RESOURCE_STATE_COPY_SOURCE);
     list->ResourceBarrier(1, &barrier);
     list->CopyResource(copy_, backbuffer);
     D3D12_RESOURCE_BARRIER afterCopy[2] = {
-        Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT),
+        Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, sourceState),
         Transition(copy_, D3D12_RESOURCE_STATE_COPY_DEST,
                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)};
     list->ResourceBarrier(2, afterCopy);

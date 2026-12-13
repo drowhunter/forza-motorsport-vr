@@ -53,7 +53,7 @@ bool Wanted(unsigned* width, unsigned* height, int bit) {
 }
 
 bool LogThis() {
-    return g_logged.fetch_add(1, std::memory_order_relaxed) < 40;
+    return fmvr::log::CountCall(g_logged) < 40;
 }
 
 BOOL WINAPI GetMonitorInfoDetour(HMONITOR monitor, LPMONITORINFO info) {
@@ -100,7 +100,7 @@ BOOL WINAPI EnumDisplaySettingsDetour(LPCWSTR device, DWORD mode, DEVMODEW* devM
         }
     }
     if (result && devMode != nullptr && mode != ENUM_CURRENT_SETTINGS &&
-        mode != ENUM_REGISTRY_SETTINGS && listed.fetch_add(1) < 3 && LogThis()) {
+        mode != ENUM_REGISTRY_SETTINGS && fmvr::log::CountCall(listed) < 3 && LogThis()) {
         GVR_INFO("monitor spoof: the game lists display modes (mode %lu: %lux%lu)", mode,
                  devMode->dmPelsWidth, devMode->dmPelsHeight);
     }
@@ -180,7 +180,7 @@ VTableHook g_outputGetDesc1;
 std::atomic<int> g_outputLogged{0};
 
 bool LogOutput() {
-    return g_outputLogged.fetch_add(1, std::memory_order_relaxed) < 40;
+    return fmvr::log::CountCall(g_outputLogged) < 40;
 }
 
 void SpoofRect(RECT* rect, const char* via) {

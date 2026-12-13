@@ -22,7 +22,11 @@ _Last updated: 2026-12-12 (pad block, overlay pad navigation, F10 stall, pause m
 | PDAFWPlugin.dll | Copied to the game folder (`THIRD_PARTY\PureDarkAFW`, same file as GridVR's); AFW checkbox needs DLSS on | [S] file; [H] pending |
 | AFW camera base matrix | Not wired for Forza | - |
 | Render size for the headset | **Virtual window** (DECISIONS 19): the game is told its window and display are the render size (window queries, WM_SIZE, current display mode, DXGI mode list); it chooses that size itself at start-up and renders the headset's shape (xrsim: 3920x2880, 108.1 x 90.7 degrees, eye dump correct). The real window stays `window_size` wide. Size fixed per session: changes in the overlay dropdown (DECISIONS 22) apply at the next start | [S] xrsim; [H] pending |
-| HUD split, installer | Not started | - |
+| HUD split | **Not working yet.** The race HUD is drawn to a render target whose view the game copies between descriptor heaps; the mod now follows those copies (not yet tested in a race). The 3-target RGBA8 "UI layer" holds something else; its split is switched off (ENGINE-NOTES "HUD, 2026-12-13") | [S] probes |
+| Seat buttons and hotkeys | Settings tab: Forward/Back, Up/Down, Right/Left, 1 cm a step, repeat while held; Hotkeys tab: Ctrl+Up/Down, Ctrl+Right/Left, Alt+Up/Down (modifier keys only with the game in front) | Built; [S] not run, [H] pending |
+| Loading screen | A new main view counts only once 6 s old (the next race's cockpit is rendered behind its loading screen) | [S] xrsim: no immersive blip at load |
+| Log | Limited logs can no longer wrap (5 fps and a 9 GB log after 25 min in run 7); the log stops at 100 MB | [S] build |
+| Installer | Not started | - |
 
 ## What is deployed
 
@@ -50,7 +54,14 @@ the mod has set the game to windowed with motion blur off
   entered the window-menu loop on the game's window thread, which stopped
   the game's frames until another key. The mod's hotkeys no longer reach
   the default handling [S].
-- Loading screen sometimes very large and head locked (run 3): not fixed.
+- **Headset run 7 (2026-12-13):** 5 fps after ~25 min: a "log the first
+  8" counter in the SetGraphicsRootDescriptorTable hook wrapped after 2^31
+  calls and logged every call (9.3 GB log). Fixed [S]. Loading screen
+  head locked for a moment (Fujimi Kaido): fixed by the view-age rule [S].
+  HUD in the head-locked corners, panel sliders without effect: the HUD
+  split never ran (no HUD pass found); still open.
+- Race HUD: see the HUD split row. Until it works the HUD stays in the
+  picture's corners whatever the HUD mode.
 - The pause marker field briefly holds other values during a race (12 and
   49 ms seen); it must stay set 250 ms to count. Photo mode and replays
   not yet checked.
@@ -66,8 +77,7 @@ the mod has set the game to windowed with motion blur off
 
 ## Next
 
-1. [H] Headset run 6: overlay with D-pad / LB / RB and nothing reaching
-   the game; pause menu on the virtual screen; AFW checkbox (DLSS on,
-   alternate eye, HUD panel or hidden); sharpness at the chosen ppd.
-2. [S] Loading screen (issue 2 of run 3).
-3. [S] HUD / UI split (HUD panel).
+1. [S] HUD split: survey a race with the descriptor-copy tracking, find the
+   HUD's target, split it (probe 3 removes the HUD, ENGINE-NOTES).
+2. [S] Seat buttons and hotkeys in the game.
+3. [H] Headset run 8 (HEADSET-TESTS round 4).

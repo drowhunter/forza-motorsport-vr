@@ -317,7 +317,7 @@ void TrackResource(ID3D12Resource* resource, void* cpu) {
     const D3D12_RESOURCE_DESC desc = resource->GetDesc();
 
     static std::atomic<int> logged{0};
-    const int count = logged.fetch_add(1, std::memory_order_relaxed);
+    const int count = fmvr::log::CountCall(logged);
     if (count < 8) {
         GVR_INFO("Map() #%d: gva=0x%llx cpu=%p size=%llu", count,
                  static_cast<unsigned long long>(gva), cpu,
@@ -834,7 +834,7 @@ void MaybeDumpConstantBuffer(const char* pipeline, UINT rootParameterIndex, void
         ApplyOverrideOrientationForTest(pipeline, rootParameterIndex, bufferLocation);
     }
 
-    const int inspected = g_inspectedCalls.fetch_add(1, std::memory_order_relaxed);
+    const int inspected = fmvr::log::CountCall(g_inspectedCalls);
     if (inspected < 8) {
         GVR_INFO("SetXRootConstantBufferView() #%d: %s root=%u pso=%p gva=0x%llx",
                  inspected, pipeline, rootParameterIndex, pso,
@@ -943,7 +943,7 @@ void TrackDescriptorHeap(ID3D12DescriptorHeap* heap,
                         desc.NumDescriptors};
 
     static std::atomic<int> logged{0};
-    const int count = logged.fetch_add(1, std::memory_order_relaxed);
+    const int count = fmvr::log::CountCall(logged);
     if (count < 4) {
         GVR_INFO("CreateDescriptorHeap() #%d: CBV_SRV_UAV shader-visible, "
                  "count=%u increment=%u gpuStart=0x%llx",
@@ -1159,7 +1159,7 @@ void STDMETHODCALLTYPE SetGraphicsRootDescriptorTableDetour(
         g_setDescTableHook.Original<PFN_SetGraphicsRootDescriptorTable>();
 
     static std::atomic<int> logged{0};
-    const int count = logged.fetch_add(1, std::memory_order_relaxed);
+    const int count = fmvr::log::CountCall(logged);
     if (count < 8) {
         GVR_INFO("SetGraphicsRootDescriptorTable() #%d: root=%u handle=0x%llx",
                  count, rootParameterIndex,
@@ -1181,7 +1181,7 @@ void STDMETHODCALLTYPE SetComputeRootDescriptorTableDetour(
         g_setComputeDescTableHook.Original<PFN_SetGraphicsRootDescriptorTable>();
 
     static std::atomic<int> logged{0};
-    const int count = logged.fetch_add(1, std::memory_order_relaxed);
+    const int count = fmvr::log::CountCall(logged);
     if (count < 8) {
         GVR_INFO("SetComputeRootDescriptorTable() #%d: root=%u handle=0x%llx",
                  count, rootParameterIndex,
@@ -1207,7 +1207,7 @@ void STDMETHODCALLTYPE SetPipelineStateDetour(ID3D12GraphicsCommandList* list,
     }
 
     static std::atomic<int> logged{0};
-    const int count = logged.fetch_add(1, std::memory_order_relaxed);
+    const int count = fmvr::log::CountCall(logged);
     if (count < 8) {
         GVR_INFO("SetPipelineState() #%d: list=%p pso=%p", count, list, pso);
     }
@@ -1249,7 +1249,7 @@ void STDMETHODCALLTYPE SetGraphicsRoot32BitConstantDetour(
         g_setRoot32BitConstantHook.Original<PFN_SetRoot32BitConstant>();
 
     static std::atomic<int> logged{0};
-    const int count = logged.fetch_add(1, std::memory_order_relaxed);
+    const int count = fmvr::log::CountCall(logged);
     if (count < 24) {
         GVR_INFO("SetGraphicsRoot32BitConstant() #%d: root=%u value=%u (0x%x) destOffset=%u",
                  count, rootParameterIndex, srcData, srcData, destOffsetIn32BitValues);
@@ -1265,7 +1265,7 @@ void STDMETHODCALLTYPE SetComputeRoot32BitConstantDetour(
         g_setComputeRoot32BitConstantHook.Original<PFN_SetRoot32BitConstant>();
 
     static std::atomic<int> logged{0};
-    const int count = logged.fetch_add(1, std::memory_order_relaxed);
+    const int count = fmvr::log::CountCall(logged);
     if (count < 24) {
         GVR_INFO("SetComputeRoot32BitConstant() #%d: root=%u value=%u (0x%x) destOffset=%u",
                  count, rootParameterIndex, srcData, srcData, destOffsetIn32BitValues);
@@ -1281,7 +1281,7 @@ void STDMETHODCALLTYPE SetGraphicsRoot32BitConstantsDetour(
         g_setRoot32BitConstantsHook.Original<PFN_SetRoot32BitConstants>();
 
     static std::atomic<int> logged{0};
-    const int count = logged.fetch_add(1, std::memory_order_relaxed);
+    const int count = fmvr::log::CountCall(logged);
     if (count < 24 && srcData != nullptr) {
         const uint32_t* values = reinterpret_cast<const uint32_t*>(srcData);
         const UINT toPrint = num32BitValuesToSet < 4 ? num32BitValuesToSet : 4;
@@ -1309,7 +1309,7 @@ void STDMETHODCALLTYPE SetComputeRoot32BitConstantsDetour(
         g_setComputeRoot32BitConstantsHook.Original<PFN_SetRoot32BitConstants>();
 
     static std::atomic<int> logged{0};
-    const int count = logged.fetch_add(1, std::memory_order_relaxed);
+    const int count = fmvr::log::CountCall(logged);
     if (count < 24 && srcData != nullptr) {
         const uint32_t* values = reinterpret_cast<const uint32_t*>(srcData);
         const UINT toPrint = num32BitValuesToSet < 4 ? num32BitValuesToSet : 4;
@@ -1375,7 +1375,7 @@ void STDMETHODCALLTYPE CreateShaderResourceViewDetour(
     // camera cbuffer and would drown the log if logged unconditionally.
     if (desc != nullptr && desc->ViewDimension == D3D12_SRV_DIMENSION_BUFFER) {
         static std::atomic<int> logged{0};
-        const int count = logged.fetch_add(1, std::memory_order_relaxed);
+        const int count = fmvr::log::CountCall(logged);
         if (count < 16) {
             GVR_INFO(
                 "CreateShaderResourceView() buffer #%d: resource=%p "
@@ -1536,7 +1536,7 @@ UINT BeforePresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
     ui12::RenderOverlayForMonitor(swapChain, g_gameQueue);
 
     static std::atomic<int> logged{0};
-    const int count = logged.fetch_add(1, std::memory_order_relaxed);
+    const int count = fmvr::log::CountCall(logged);
     if (count < 3) {
         GVR_INFO("Present #%d (sync=%u flags=0x%x)", count, syncInterval, flags);
     }
@@ -1593,7 +1593,7 @@ void SubstituteRenderSize(IDXGISwapChain* swapChain, UINT* width, UINT* height,
     }
     const bool substitute = SUCCEEDED(swapChain->GetDesc(&desc)) && desc.Windowed &&
                             (wantWidth != 0 || ui12::WantedRenderSize(&wantWidth, &wantHeight));
-    if (logged.fetch_add(1) < 40) {
+    if (fmvr::log::CountCall(logged) < 40) {
         GVR_INFO("%s(%u x %u)%s", via, *width, *height,
                  substitute ? " -> render size for the headset" : "");
     }
@@ -1659,7 +1659,7 @@ void OnSwapChainCreated(IUnknown* pDevice, IDXGISwapChain* swapChain, const char
         return;
     }
     static std::atomic<int> logged{0};
-    if (logged.fetch_add(1) < 4) {
+    if (fmvr::log::CountCall(logged) < 4) {
         DXGI_SWAP_CHAIN_DESC desc{};
         swapChain->GetDesc(&desc);
         GVR_INFO("%s: %ux%u fmt=%d buffers=%u flags=0x%x windowed=%d swapchain=%p", via,

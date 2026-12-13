@@ -101,10 +101,17 @@ void LoadSettings() {
                     {"key_set_centre", &s.keySetCentre},
                     {"key_reset_centre", &s.keyResetCentre},
                     {"key_toggle_hud", &s.keyToggleHud},
-                    {"key_picture", &s.keyPicture}};
+                    {"key_picture", &s.keyPicture},
+                    {"key_seat_up", &s.keySeatUp},
+                    {"key_seat_down", &s.keySeatDown},
+                    {"key_seat_right", &s.keySeatRight},
+                    {"key_seat_left", &s.keySeatLeft},
+                    {"key_seat_forward", &s.keySeatForward},
+                    {"key_seat_back", &s.keySeatBack}};
         for (const auto& entry : keys) {
             if (std::strcmp(key, entry.name) == 0) {
-                entry.value->store(std::clamp(static_cast<int>(value), 0, 254));
+                // Low byte: the key; 0x100 Ctrl, 0x200 Alt, 0x400 Shift.
+                entry.value->store(std::clamp(static_cast<int>(value), 0, 0x7FE));
             }
         }
         if (std::strcmp(key, "pad_opens_menu") == 0) {
@@ -241,6 +248,12 @@ bool SaveSettings() {
     std::fprintf(file, "key_reset_centre = %d\n", s.keyResetCentre.load());
     std::fprintf(file, "key_toggle_hud = %d\n", s.keyToggleHud.load());
     std::fprintf(file, "key_picture = %d\n", s.keyPicture.load());
+    std::fprintf(file, "key_seat_up = %d\n", s.keySeatUp.load());
+    std::fprintf(file, "key_seat_down = %d\n", s.keySeatDown.load());
+    std::fprintf(file, "key_seat_right = %d\n", s.keySeatRight.load());
+    std::fprintf(file, "key_seat_left = %d\n", s.keySeatLeft.load());
+    std::fprintf(file, "key_seat_forward = %d\n", s.keySeatForward.load());
+    std::fprintf(file, "key_seat_back = %d\n", s.keySeatBack.load());
     std::fprintf(file, "pad_opens_menu = %d\n", s.padOpensMenu.load() ? 1 : 0);
     std::fprintf(file, "pad_hold_centres = %d\n", s.padHoldCentres.load() ? 1 : 0);
     std::fprintf(file, "pad_hold_toggles_hud = %d\n", s.padHoldTogglesHud.load() ? 1 : 0);
