@@ -113,3 +113,9 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     compiled out with `IMGUI_IMPL_WIN32_DISABLE_GAMEPAD`), and the mod's
     hotkeys never reach DefWindowProc as system keys (F10 menu loop).
 
+22. **Render resolution as a dropdown** (user's choice; replaces the
+    slider of 16, same formula and `render_size`). Entries: "Leave it to
+    the game", then 10-50 pixels per degree in steps of 5, each with its
+    resolution (render heights when the headset's FOV is unknown). A saved
+    size that matches no entry is listed as "custom". Picking an entry
+    applies, saves and asks for a restart at once.

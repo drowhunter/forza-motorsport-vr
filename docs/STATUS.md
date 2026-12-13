@@ -21,7 +21,7 @@ _Last updated: 2026-12-12 (pad block, overlay pad navigation, F10 stall, pause m
 | Streamline (DLSS) guides for AFW | Wrapped; depth and motion vectors captured with DLSS on | [S] log |
 | PDAFWPlugin.dll | Copied to the game folder (`THIRD_PARTY\PureDarkAFW`, same file as GridVR's); AFW checkbox needs DLSS on | [S] file; [H] pending |
 | AFW camera base matrix | Not wired for Forza | - |
-| Render size for the headset | **Virtual window** (DECISIONS 19): the game is told its window and display are the render size (window queries, WM_SIZE, current display mode, DXGI mode list); it chooses that size itself at start-up and renders the headset's shape (xrsim: 3920x2880, 108.1 x 90.7 degrees, eye dump correct). The real window stays `window_size` wide. Size fixed per session: slider changes apply at the next start | [S] xrsim; [H] pending |
+| Render size for the headset | **Virtual window** (DECISIONS 19): the game is told its window and display are the render size (window queries, WM_SIZE, current display mode, DXGI mode list); it chooses that size itself at start-up and renders the headset's shape (xrsim: 3920x2880, 108.1 x 90.7 degrees, eye dump correct). The real window stays `window_size` wide. Size fixed per session: changes in the overlay dropdown (DECISIONS 22) apply at the next start | [S] xrsim; [H] pending |
 | HUD split, installer | Not started | - |
 
 ## What is deployed

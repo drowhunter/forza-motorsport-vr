@@ -13,6 +13,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <cstdio>
 #include <atomic>
 #include <string>
 #include <vector>
@@ -1336,52 +1337,75 @@ void DrawRenderSize(const xr12::Stats& stats) {
     const int current = settings.renderSize.load();
     ImGui::TextUnformatted("Render resolution (supersampling)");
 
-    bool leave = current == 0;
-    if (ImGui::Checkbox("Leave the resolution to the game", &leave)) {
-        settings.renderSize.store(leave ? 0 : 2880);
-        if (!leave) vr12::ApplyRenderSize(2880);
-        vr12::SaveSettings();
-        restart::Prompt("Render resolution");
-    }
-    if (current != 0) {
-        // The slider's value is a preview until it has been left alone for
-        // a second (dragged with the mouse or stepped with the d-pad); then
-        // the size is applied and saved, with one restart prompt.
-        static float pending = 0.0f;
-        static ULONGLONG editedAt = 0;
-        const bool ppdKnown = stats.fovVerticalDegrees > 0.0f;
-        const auto heightOf = [&](float value) {
-            return ppdKnown ? HeightForPpd(value, stats)
-                            : std::clamp((static_cast<int>(value) + 7) & ~7, 720, 8192);
-        };
-        if (editedAt == 0) {
-            pending = ppdKnown ? PpdForHeight(current, stats) : static_cast<float>(current);
+    // One entry per choice: 0 leaves the size to the game. With the
+    // headset's field of view known the entries are pixels per degree,
+    // otherwise render heights. A saved size that matches no entry is
+    // listed as its own entry so the dropdown always shows the current one.
+    const bool ppdKnown = stats.fovVerticalDegrees > 0.0f;
+    struct Choice {
+        int height;
+        char label[96];
+    };
+    Choice choices[24];
+    int count = 0;
+    const auto add = [&](int height) {
+        for (int i = 0; i < count; ++i) {
+            if (choices[i].height == height) return;
         }
-        const int height = heightOf(pending);
-        if (ppdKnown) {
-            ImGui::Text("Effective resolution: %d x %d", RenderWidthFor(height, stats), height);
+        Choice& c = choices[count++];
+        c.height = height;
+        if (height == 0) {
+            std::snprintf(c.label, sizeof(c.label), "Leave it to the game");
+        } else if (ppdKnown) {
+            std::snprintf(c.label, sizeof(c.label), "%.0f pixels per degree  (%d x %d)",
+                          PpdForHeight(height, stats), RenderWidthFor(height, stats), height);
         } else {
-            ImGui::Text("Effective resolution: %d high (width follows the headset)", height);
+            std::snprintf(c.label, sizeof(c.label), "%d pixels high", height);
         }
-        ImGui::SetNextItemWidth(-1.0f);
-        const bool edited =
-            ppdKnown ? ImGui::SliderFloat("##renderppd", &pending, kMinPpd, kMaxPpd,
-                                          "%.1f pixels per degree")
-                     : ImGui::SliderFloat("##renderheight", &pending, 720.0f, 8192.0f,
-                                          "%.0f pixels high");
-        const bool held = ImGui::IsItemActive();
-        if (edited || held) {
-            editedAt = ::GetTickCount64();
-        } else if (editedAt != 0 && ::GetTickCount64() - editedAt > 1000) {
-            editedAt = 0;
-            const int chosen = heightOf(pending);
-            if (chosen != current) {
+    };
+    add(0);
+    if (ppdKnown) {
+        for (int ppd = static_cast<int>(kMinPpd); ppd <= static_cast<int>(kMaxPpd); ppd += 5) {
+            add(HeightForPpd(static_cast<float>(ppd), stats));
+        }
+    } else {
+        for (const int height : {1440, 1800, 2160, 2520, 2880, 3240, 3600, 4320, 5040, 5760}) {
+            add(height);
+        }
+    }
+    int selected = -1;
+    for (int i = 0; i < count; ++i) {
+        if (choices[i].height == current) selected = i;
+    }
+    if (selected < 0) {
+        add(current);
+        selected = count - 1;
+        if (ppdKnown) {
+            std::snprintf(choices[selected].label, sizeof(choices[selected].label),
+                          "%.1f pixels per degree  (%d x %d, custom)",
+                          PpdForHeight(current, stats), RenderWidthFor(current, stats), current);
+        }
+    }
+    std::sort(choices + 1, choices + count,
+              [](const Choice& l, const Choice& r) { return l.height < r.height; });
+    for (int i = 0; i < count; ++i) {
+        if (choices[i].height == current) selected = i;
+    }
+
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::BeginCombo("##rendersize", choices[selected].label)) {
+        for (int i = 0; i < count; ++i) {
+            const bool isSelected = i == selected;
+            if (ImGui::Selectable(choices[i].label, isSelected) && !isSelected) {
+                const int chosen = choices[i].height;
                 settings.renderSize.store(chosen);
-                vr12::ApplyRenderSize(chosen);
+                if (chosen != 0) vr12::ApplyRenderSize(chosen);
                 vr12::SaveSettings();
                 restart::Prompt("Render resolution");
             }
+            if (isSelected) ImGui::SetItemDefaultFocus();
         }
+        ImGui::EndCombo();
     }
     guides::Resolution upscale;
     if (guides::CurrentResolution(&upscale)) {
