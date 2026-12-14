@@ -27,7 +27,7 @@ _Last updated: 2026-12-13 (headset run 8: HUD panel, seat buttons, loading scree
 | Seat buttons and hotkeys | Settings tab: Forward/Back, Up/Down, Right/Left, 1 cm a step, repeat while held; Hotkeys tab: Ctrl+Up/Down, Ctrl+Right/Left, Alt+Up/Down (modifier keys only with the game in front) | [H] run 8: buttons and hotkeys move the view; the game ignores the hotkeys |
 | Loading screen | A new main view counts only once 6 s old (the next race's cockpit is rendered behind its loading screen) | [S] xrsim: no immersive blip at load; [H] run 8: Fujimi Kaido loading screen no longer head locked |
 | Log | Off in release builds unless `log = 1` (DECISIONS 26; xrsim: no file without it, written with it). Limited logs can no longer wrap (5 fps and a 9 GB log after 25 min in run 7); the log stops at 100 MB | [S] |
-| Installer | Not started | - |
+| Installer and package | `dist` target builds `build/dist/ForzaMotorsportVR` + zip: dxgi.dll, setup, PureDark AFW once (`THIRD_PARTY/PureDarkAFW`), OFXR-Bridge layer + notices + manifest (`THIRD_PARTY/OFXR-Bridge`, no PDAFWPlugin). Setup installs to the game, keeps an existing dxgi.dll (ReShade) as `dxgi.dll.fmvr-original`, copies OFXR to `CodiesVR_OFXR`, uninstall restores | Written; not yet run |
 
 ## What is deployed
 
@@ -86,4 +86,4 @@ the mod has set the game to windowed with motion blur off
 
 1. [H] Headset run 9 (HEADSET-TESTS round 5): OFXR AER.
 2. [H] Longer race (30 min+) to confirm the frame rate holds.
-3. Installer (Phase G): ship `CodiesVR_OFXR` (OFXR-Bridge files + `support/ofxr/ofxr_explicit.json`).
+3. [S] Build `dist` and run the setup against the game folder (with the user's OK).

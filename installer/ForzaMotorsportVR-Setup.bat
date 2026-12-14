@@ -1,60 +1,56 @@
 @echo off
-rem Shared GRID Legends / GRID (2019) install / uninstall.
-rem Called by the game's setup entry point with legends or grid2019, then /detect.
-rem Finds the Steam copy of the game, or asks for its folder, and copies the
-rem mod (d3d12.dll, which must sit next to this file) into it. Run it again
-rem once the mod is installed to uninstall or update.
+rem ForzaMotorsportVR install / uninstall.
+rem Finds the Steam copy of Forza Motorsport, or asks for its folder, and
+rem copies the mod (dxgi.dll, which must sit next to this file), PureDark AFW
+rem and OFXR-Bridge into it. Run it again once the mod is installed to
+rem uninstall or update.
 rem
-rem   GridLegendsVR-Setup.bat           interactive
-rem   GridLegendsVR-Setup.bat /detect   only print the game folder it found
+rem   ForzaMotorsportVR-Setup.bat           interactive
+rem   ForzaMotorsportVR-Setup.bat /detect   only print the game folder it found
 
 setlocal EnableExtensions EnableDelayedExpansion
-set "PROFILE=%~1"
-set "DETECT=%~2"
+set "DETECT=%~1"
 rem Windows' own tools by full path: a different "find" earlier in PATH (Git, Cygwin)
 rem would otherwise be picked up.
-set "GAME=GRID Legends"
-set "MOD=GridLegendsVR"
-set "FOLDER=GRID Legends"
-set "EXE=GridLegends.exe"
-set "SETUP=GridLegendsVR-Setup.bat"
-if /i "%PROFILE%"=="grid2019" (
-    set "GAME=GRID (2019)"
-    set "MOD=Grid2019VR"
-    set "FOLDER=GRID (2019)"
-    set "EXE=Grid_dx12.exe"
-    set "SETUP=Grid2019VR-Setup.bat"
-) else if /i not "%PROFILE%"=="legends" (
-    echo   Run GridLegendsVR-Setup.bat or Grid2019VR-Setup.bat instead.
-    exit /b 1
-)
+set "GAME=Forza Motorsport"
+set "MOD=ForzaMotorsportVR"
+set "FOLDER=Forza Motorsport"
+set "EXE=forza_steamworks_release_final.exe"
+set "SETUP=ForzaMotorsportVR-Setup.bat"
 title %MOD% - Setup
 
-set "MARKER=gridvr12.installed"
-set "ORIGINAL=d3d12.dll.gridvr-original"
+set "MARKER=forzavr.installed"
+rem Another dxgi.dll that was already there (ReShade, another mod): kept under
+rem this name and put back on uninstall.
+set "ORIGINAL=dxgi.dll.fmvr-original"
 rem Lists the PureDark AFW files this installer placed, so uninstall removes only those.
-set "AFWMARKER=codiesvr-bundled.installed"
-rem Marks the app-local plugin copy, which is separate from the bundled folder.
-set "AFWROOTMARKER=codiesvr-bundled-root.installed"
-set "CFGREL=My Games\%FOLDER%\hardwaresettings\hardware_settings_config.xml"
+set "AFWMARKER=forzavr-bundled.installed"
+rem Marks a CodiesVR_OFXR folder this installer created, so uninstall removes only that one.
+set "OFXRMARKER=forzavr-bundled.installed"
+rem The game's graphics settings; the mod keeps the untouched file as *.fmvr-backup.
+set "CFG=%LOCALAPPDATA%\Microsoft.ForzaMotorsport\User_SteamLocalStorageDirectory\ConnectedStorage\ForzaUserConfigSelections\UserConfigSelections"
+rem FMVR_TEST_CFG points uninstall at a scratch copy (for testing in a fake folder).
+if defined FMVR_TEST_CFG set "CFG=%FMVR_TEST_CFG%"
 
 echo.
 echo   %MOD%
-echo   =============
+echo   =================
 echo.
 
 rem --- the mod's DLL: next to this file, or in the build folder of a checkout
-set "SRC=%~dp0d3d12.dll"
-if not exist "!SRC!" set "SRC=%~dp0..\build\Release\legends\d3d12.dll"
+set "SRC=%~dp0dxgi.dll"
+if not exist "!SRC!" set "SRC=%~dp0..\build\Release\forza\dxgi.dll"
 if not exist "!SRC!" (
-    echo   d3d12.dll is missing. It has to be in the same folder as this file.
+    echo   dxgi.dll is missing. It has to be in the same folder as this file.
     goto :fail
 )
+set "PKG=%~dp0"
+if not exist "!PKG!THIRD_PARTY" set "PKG=%~dp0..\"
 
 rem --- find the game
 set "GAMEDIR="
-rem GRIDVR_NO_STEAM=1 skips the search (for testing the manual path).
-if not defined GRIDVR_NO_STEAM call :find_steam
+rem FMVR_NO_STEAM=1 skips the search (for testing the manual path).
+if not defined FMVR_NO_STEAM call :find_steam
 if /i "%DETECT%"=="/detect" (
     if defined GAMEDIR (echo   Found: !GAMEDIR!) else (echo   Not found.)
     exit /b 0
@@ -75,15 +71,6 @@ if not errorlevel 1 (
     goto :fail
 )
 
-rem --- the game's settings file (the mod adjusts it every time the game starts)
-rem Ask Windows for Documents: it may be redirected to another drive or OneDrive.
-setlocal DisableDelayedExpansion
-set "DOCUMENTS="
-for /f "usebackq delims=" %%D in (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -Command "[Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments, [Environment+SpecialFolderOption]::DoNotVerify)"`) do set "DOCUMENTS=%%D"
-set "CFG="
-if defined DOCUMENTS set "CFG=%DOCUMENTS%\%CFGREL%"
-setlocal EnableDelayedExpansion
-
 if exist "!GAMEDIR!\%MARKER%" goto :already_installed
 goto :install
 
@@ -98,89 +85,74 @@ goto :uninstall
 
 rem ==========================================================================
 :install
-if defined CFG if exist "!CFG!" goto :install_files
-echo   The game's settings file does not exist yet:
-if defined CFG (echo     !CFG!) else (echo     Could not resolve the Windows Documents folder.)
-echo.
-echo   !GAME! creates it the first time it runs, and the mod needs it:
-echo   on every start it switches off vsync and the frame-rate cap and sets a
-echo   square render resolution in that file, before the game reads it.
-echo.
-echo   Start !GAME! once, go as far as the main menu, quit, and then run
-echo   this installer again.
-echo.
-"%SystemRoot%\System32\choice.exe" /c YN /n /m "  Install anyway (the first VR start will not be set up correctly)? [Y/N] "
-if errorlevel 2 goto :cancelled
-echo.
-
-:install_files
-rem Another d3d12.dll in the game folder (some other mod): keep it for uninstall.
-if exist "!GAMEDIR!\d3d12.dll" if not exist "!GAMEDIR!\%MARKER%" if not exist "!GAMEDIR!\%ORIGINAL%" (
-    echo   Keeping the d3d12.dll that was already there as %ORIGINAL%
-    move /y "!GAMEDIR!\d3d12.dll" "!GAMEDIR!\%ORIGINAL%" >nul
+rem Another dxgi.dll in the game folder (ReShade, some other mod): keep it for
+rem uninstall. A copy of this mod put there by hand is simply replaced.
+if exist "!GAMEDIR!\dxgi.dll" if not exist "!GAMEDIR!\%MARKER%" if not exist "!GAMEDIR!\%ORIGINAL%" (
+    "%SystemRoot%\System32\findstr.exe" /m /c:"see forzavr.log" "!GAMEDIR!\dxgi.dll" >nul 2>&1
+    if errorlevel 1 (
+        echo   Keeping the dxgi.dll that was already there ^(ReShade or another mod^)
+        echo   as %ORIGINAL%. It is put back when you uninstall.
+        move /y "!GAMEDIR!\dxgi.dll" "!GAMEDIR!\%ORIGINAL%" >nul
+    )
 )
-copy /y "!SRC!" "!GAMEDIR!\d3d12.dll" >nul
+copy /y "!SRC!" "!GAMEDIR!\dxgi.dll" >nul
 if errorlevel 1 (
-    echo   Could not copy d3d12.dll into the game folder.
+    echo   Could not copy dxgi.dll into the game folder.
     echo   If the game is installed under Program Files, right-click this file and
     echo   choose "Run as administrator".
     goto :fail
 )
 > "!GAMEDIR!\%MARKER%" echo !MOD!. Installed %DATE% %TIME%. Run !SETUP! again to uninstall.
-if exist "!GAMEDIR!\d3d12.dll.old" del /q "!GAMEDIR!\d3d12.dll.old" >nul 2>&1
 
 echo   Installed.
-if /i "!PROFILE!"=="legends" call :install_afw
-if /i "!PROFILE!"=="legends" (
-    echo.
-    echo   OptiScaler is optional. PureDark AFW is included and works with the
-    echo   game's own XeSS. Install OptiScaler only if you also want FSR or DLSS.
-	echo 
-    set "GRIDVR_SETUP_FILE=%~f0"
-    set "GRIDVR_HELPER=%~dp0Install-OptiScaler.ps1"
-    "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; if (Test-Path -LiteralPath $env:GRIDVR_HELPER) { & $env:GRIDVR_HELPER -GameDir $env:GAMEDIR } else { $text=[IO.File]::ReadAllText($env:GRIDVR_SETUP_FILE); $marker='# CODIESVR_OPTIONAL_INSTALLER_BEGIN'; $at=$text.LastIndexOf($marker); if ($at -lt 0) { throw 'Embedded optional installer is missing.' }; & ([scriptblock]::Create($text.Substring($at+$marker.Length))) -GameDir $env:GAMEDIR }"
-    if errorlevel 1 (
-        echo   CodiesVR was installed, but optional component setup failed.
-        goto :fail
-    )
-)
+call :install_afw
+call :install_ofxr
 echo.
 echo   How to use it:
 echo     - Connect your headset and make sure its OpenXR runtime is active,
-echo       then start !GAME! from Steam using DirectX 12.
+echo       then start !GAME! from Steam.
 echo     - F10, or both thumbsticks pressed in, opens the VR menu.
 echo     - F5 recentres. F6 sets home position. F7 resets it. F8 hides the HUD.
-echo     - Menus appear on a virtual screen; on track the view is in stereo.
+echo     - Ctrl+Up/Down raise/lower the seat, Alt+Up/Down move it forward/back,
+echo       Ctrl+Left/Right move it side to side.
+echo     - Menus appear on a virtual screen; in the cockpit the view is in stereo.
+echo     - Frame generation (VR menu, Settings): PureDark AFW needs DLSS on in
+echo       the game; OFXR AER needs a game restart and the game's own DLSS
+echo       frame generation off.
 echo.
-echo   The mod changes these game settings each time the game starts (vsync off,
-echo   no frame-rate cap, motion blur off, reflections updated every frame, a square windowed
-echo   render resolution). Your original settings file is kept and is put back
-echo   when you uninstall.
+echo   The mod runs the game windowed with motion blur off. Your original
+echo   graphics settings are kept and put back when you uninstall.
 goto :done
 
 rem ==========================================================================
 :uninstall
 echo.
-del /q "!GAMEDIR!\d3d12.dll" >nul 2>&1
-if exist "!GAMEDIR!\d3d12.dll" (
-    echo   Could not remove d3d12.dll from the game folder.
+del /q "!GAMEDIR!\dxgi.dll" >nul 2>&1
+if exist "!GAMEDIR!\dxgi.dll" (
+    echo   Could not remove dxgi.dll from the game folder.
     goto :fail
 )
 if exist "!GAMEDIR!\%ORIGINAL%" (
-    move /y "!GAMEDIR!\%ORIGINAL%" "!GAMEDIR!\d3d12.dll" >nul
-    echo   Put back the d3d12.dll that was there before !MOD!.
+    move /y "!GAMEDIR!\%ORIGINAL%" "!GAMEDIR!\dxgi.dll" >nul
+    echo   Put back the dxgi.dll that was there before !MOD!.
 )
-for %%F in ("%MARKER%" "gridvr12.ini" "gridvr_origin.ini" "gridvr_origin.ini.tmp" "gridvr12_hidden_shaders.txt" "codiesVR.log" "gridvr.log" "d3d12.dll.old") do (
+for %%F in ("%MARKER%" "forzavr.ini" "forzavr_origin.ini" "forzavr_origin.ini.tmp" "forzavr.log") do (
     if exist "!GAMEDIR!\%%~F" del /q "!GAMEDIR!\%%~F" >nul 2>&1
 )
-del /q "!GAMEDIR!\gridvr_mark_*.bmp" >nul 2>&1
+del /q "!GAMEDIR!\forzavr_mark_*.bmp" >nul 2>&1
 call :uninstall_afw
+call :uninstall_ofxr
 
 rem The game's own settings, as they were before the mod first touched them.
-if defined CFG if exist "!CFG!.gridvr-backup" (
-    copy /y "!CFG!.gridvr-backup" "!CFG!" >nul
-    del /q "!CFG!.gridvr-backup" >nul 2>&1
-    echo   Put back the game's original graphics settings.
+if exist "!CFG!.fmvr-backup" (
+    copy /y "!CFG!.fmvr-backup" "!CFG!" >nul
+    if errorlevel 1 (
+        echo   Could not put back the game's original graphics settings; kept them in
+        echo     !CFG!.fmvr-backup
+    ) else (
+        del /q "!CFG!.fmvr-backup" >nul 2>&1
+        echo   Put back the game's original graphics settings.
+    )
 )
 echo   !MOD! has been removed.
 goto :done
@@ -236,11 +208,13 @@ goto :ask_again
 
 rem ==========================================================================
 :install_afw
-rem PureDark AFW from this package, unless the user already has a plugin.
-set "AFWSRC=%~dp0THIRD_PARTY\PureDarkAFW"
+rem PureDark AFW from this package, unless the user already has a plugin. The
+rem mod loads THIRD_PARTY\PureDarkAFW\PDAFWPlugin.dll first, so this is the
+rem only copy placed (none next to the game's exe, none in CodiesVR_OFXR).
+set "AFWSRC=!PKG!THIRD_PARTY\PureDarkAFW"
 set "AFWDST=!GAMEDIR!\THIRD_PARTY\PureDarkAFW"
 if not exist "!AFWSRC!\PDAFWPlugin.dll" exit /b 0
-if not exist "!AFWDST!\%AFWMARKER%" if not exist "!GAMEDIR!\%AFWROOTMARKER%" (
+if not exist "!AFWDST!\%AFWMARKER%" (
     if exist "!AFWDST!\PDAFWPlugin.dll" (
         echo   Keeping the PDAFWPlugin.dll already in THIRD_PARTY\PureDarkAFW.
         exit /b 0
@@ -253,51 +227,67 @@ if not exist "!AFWDST!\%AFWMARKER%" if not exist "!GAMEDIR!\%AFWROOTMARKER%" (
 if not exist "!AFWDST!" mkdir "!AFWDST!" >nul 2>&1
 > "!AFWDST!\%AFWMARKER%" echo %AFWMARKER%
 for %%F in ("!AFWSRC!\*") do (
-    copy /y "%%~fF" "!AFWDST!\%%~nxF" >nul
-    if errorlevel 1 (
-        echo   Could not copy %%~nxF into THIRD_PARTY\PureDarkAFW.
-        exit /b 0
+    if /i not "%%~xF"==".bat" (
+        copy /y "%%~fF" "!AFWDST!\%%~nxF" >nul
+        if errorlevel 1 (
+            echo   Could not copy %%~nxF into THIRD_PARTY\PureDarkAFW.
+            exit /b 0
+        )
+        >> "!AFWDST!\%AFWMARKER%" echo %%~nxF
     )
-    >> "!AFWDST!\%AFWMARKER%" echo %%~nxF
 )
-if exist "!GAMEDIR!\%AFWROOTMARKER%" (
-    copy /y "!AFWSRC!\PDAFWPlugin.dll" "!GAMEDIR!\PDAFWPlugin.dll" >nul
-    if errorlevel 1 (
-        echo   Could not copy PDAFWPlugin.dll into the game folder.
-        exit /b 0
-    )
-) else if exist "!GAMEDIR!\PDAFWPlugin.dll" (
-    echo   Keeping the PDAFWPlugin.dll already in the game folder.
-) else (
-    copy /y "!AFWSRC!\PDAFWPlugin.dll" "!GAMEDIR!\PDAFWPlugin.dll" >nul
-    if errorlevel 1 (
-        echo   Could not copy PDAFWPlugin.dll into the game folder.
-        exit /b 0
-    )
-    > "!GAMEDIR!\%AFWROOTMARKER%" echo %AFWROOTMARKER%
-)
-echo   Installed PureDark AFW ^(PDAFWPlugin.dll in the game folder and THIRD_PARTY\PureDarkAFW^).
+echo   Installed PureDark AFW ^(THIRD_PARTY\PureDarkAFW^).
 exit /b 0
 
 :uninstall_afw
 set "AFWDST=!GAMEDIR!\THIRD_PARTY\PureDarkAFW"
-set "AFWREMOVED="
-if exist "!AFWDST!\%AFWMARKER%" (
-    for /f "usebackq delims=" %%F in ("!AFWDST!\%AFWMARKER%") do (
-        if /i not "%%F"=="%AFWMARKER%" if exist "!AFWDST!\%%F" del /q "!AFWDST!\%%F" >nul 2>&1
-    )
-    del /q "!AFWDST!\%AFWMARKER%" >nul 2>&1
-    set "AFWREMOVED=1"
+if not exist "!AFWDST!\%AFWMARKER%" exit /b 0
+for /f "usebackq delims=" %%F in ("!AFWDST!\%AFWMARKER%") do (
+    if /i not "%%F"=="%AFWMARKER%" if exist "!AFWDST!\%%F" del /q "!AFWDST!\%%F" >nul 2>&1
 )
-if exist "!GAMEDIR!\%AFWROOTMARKER%" (
-    del /q "!GAMEDIR!\PDAFWPlugin.dll" >nul 2>&1
-    del /q "!GAMEDIR!\%AFWROOTMARKER%" >nul 2>&1
-    set "AFWREMOVED=1"
+del /q "!AFWDST!\%AFWMARKER%" >nul 2>&1
+rd "!AFWDST!" >nul 2>&1
+rd "!GAMEDIR!\THIRD_PARTY" >nul 2>&1
+echo   Removed the bundled PureDark AFW files.
+exit /b 0
+
+rem ==========================================================================
+:install_ofxr
+rem OFXR-Bridge from this package, for OFXR AER frame generation (Frame
+rem generation in the VR menu). It goes in CodiesVR_OFXR beside dxgi.dll; the
+rem OFXR tray is not needed and is left alone. A folder the user put there
+rem themselves is kept. PDAFWPlugin.dll is not part of it.
+set "OFXRSRC=!PKG!THIRD_PARTY\OFXR-Bridge"
+set "OFXRDST=!GAMEDIR!\CodiesVR_OFXR"
+if not exist "!OFXRSRC!\XR_APILAYER_XRFrameBridge_diagnostic.dll" exit /b 0
+if exist "!OFXRDST!" if not exist "!OFXRDST!\%OFXRMARKER%" (
+    echo   Keeping the CodiesVR_OFXR folder already in the game folder.
+    exit /b 0
 )
-if defined AFWREMOVED (
-    rd "!AFWDST!" >nul 2>&1
-    rd "!GAMEDIR!\THIRD_PARTY" >nul 2>&1
-    echo   Removed the bundled PureDark AFW files.
+rem Update: start from the new release's files only.
+if exist "!OFXRDST!\%OFXRMARKER%" rd /s /q "!OFXRDST!" >nul 2>&1
+"%SystemRoot%\System32\xcopy.exe" "!OFXRSRC!" "!OFXRDST!\" /e /i /y /q >nul
+if errorlevel 1 (
+    echo   Could not copy OFXR-Bridge into CodiesVR_OFXR. OFXR AER will not be available.
+    exit /b 0
+)
+rem Run from a checkout: the manifest lives in support\ofxr.
+if not exist "!OFXRDST!\ofxr_explicit.json" if exist "!PKG!support\ofxr\ofxr_explicit.json" (
+    copy /y "!PKG!support\ofxr\ofxr_explicit.json" "!OFXRDST!\" >nul
+)
+if exist "!OFXRDST!\PDAFWPlugin.dll" del /q "!OFXRDST!\PDAFWPlugin.dll" >nul 2>&1
+> "!OFXRDST!\%OFXRMARKER%" echo %OFXRMARKER%
+echo   Installed OFXR-Bridge for OFXR AER frame generation ^(CodiesVR_OFXR^).
+exit /b 0
+
+:uninstall_ofxr
+set "OFXRDST=!GAMEDIR!\CodiesVR_OFXR"
+if not exist "!OFXRDST!\%OFXRMARKER%" exit /b 0
+rd /s /q "!OFXRDST!" >nul 2>&1
+if exist "!OFXRDST!" (
+    echo   Could not remove the CodiesVR_OFXR folder.
+) else (
+    echo   Removed the bundled OFXR-Bridge files.
 )
 exit /b 0
 

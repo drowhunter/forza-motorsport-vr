@@ -224,3 +224,22 @@ set_target_properties(AfwOptionalTests PROPERTIES
 add_executable(RttiCensus EXCLUDE_FROM_ALL tools/rtti_census/rtti_census.cpp src/common/rtti.cpp)
 target_include_directories(RttiCensus PRIVATE src)
 target_compile_definitions(RttiCensus PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+
+# ---------------------------------------------------------------------------
+# The hand-out package, under build/dist (folder and zip). Not part of the
+# default build: cmake --build build --config Release --target dist
+# ---------------------------------------------------------------------------
+add_custom_target(dist
+    COMMAND ${CMAKE_COMMAND}
+            -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DDIST_DIR=${CMAKE_BINARY_DIR}/dist
+            -DPACKAGE=ForzaMotorsportVR
+            -DDLL=$<TARGET_FILE:ForzaMotorsportVR>
+            -DINSTALLER=${CMAKE_SOURCE_DIR}/installer/ForzaMotorsportVR-Setup.bat
+            -DVERSION=${FMVR_VERSION}
+            -DCONFIG=$<CONFIG>
+            -P ${CMAKE_SOURCE_DIR}/cmake/dist.cmake
+    DEPENDS ForzaMotorsportVR
+    COMMENT "Packaging ForzaMotorsportVR ${FMVR_VERSION}"
+    VERBATIM
+)

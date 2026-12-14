@@ -1,10 +1,17 @@
-# Assembles the folder you hand to someone for one game's mod, and a zip of it.
-# Run by a dist-<game> target (gridvr_add_dist in CMakeLists.txt), never
-# directly.
+# Assembles the ForzaMotorsportVR hand-out folder and a zip of it. Run by the
+# dist target in CMakeLists.txt, never directly.
 #
 # Inputs: SOURCE_DIR, DIST_DIR, PACKAGE (folder and zip name), DLL, INSTALLER,
-# GUIDE (the game's own README), VERSION, CONFIG, optional INSTALLER_TEMPLATE
-# and INSTALLER_PROFILE.
+# VERSION, CONFIG.
+#
+# Layout of the package:
+#   dxgi.dll, ForzaMotorsportVR-Setup.bat, README.md, LICENSE, VERSION.txt
+#   THIRD_PARTY\PureDarkAFW\   PDAFWPlugin.dll + PureDark's notice (one copy)
+#   THIRD_PARTY\OFXR-Bridge\   OFXR's layer DLL, its GPL-3.0 notices and our
+#                              explicit-layer manifest; the installer copies it
+#                              to <game>\CodiesVR_OFXR
+# PDAFWPlugin.dll ships once, under PureDarkAFW: OFXR-Bridge's own copy (it
+# loads it only for Luke Ross mods) is left out.
 
 set(stage "${DIST_DIR}/${PACKAGE}")
 set(zip "${DIST_DIR}/${PACKAGE}-${VERSION}.zip")
@@ -15,64 +22,72 @@ file(REMOVE "${zip}")
 file(MAKE_DIRECTORY "${stage}")
 
 file(COPY "${DLL}"
+          "${INSTALLER}"
           "${SOURCE_DIR}/README.md"
           "${SOURCE_DIR}/LICENSE"
      DESTINATION "${stage}")
-if(INSTALLER_PROFILE STREQUAL "legends")
-    # PureDark's plugin ships with its own licence and readme, which must stay
-    # with it. Those files are placed in THIRD_PARTY/PureDarkAFW locally (they
-    # are git-ignored); refuse to package the DLL without them.
-    set(afw "${SOURCE_DIR}/THIRD_PARTY/PureDarkAFW")
-    if(NOT EXISTS "${afw}/PDAFWPlugin.dll")
-        message(FATAL_ERROR "dist: ${afw}/PDAFWPlugin.dll is missing")
-    endif()
-    file(GLOB afw_files LIST_DIRECTORIES false "${afw}/*")
-    set(afw_notices "")
-    set(afw_package_files "")
-    foreach(f IN LISTS afw_files)
-        get_filename_component(name "${f}" NAME)
-        # The CodiesVR setup is the package's only installer. PureDark's
-        # maintenance helper scripts are not part of the runtime component.
-        if(name MATCHES "\\.bat$")
-            continue()
-        endif()
-        list(APPEND afw_package_files "${f}")
-        if(NOT name STREQUAL "PDAFWPlugin.dll" AND NOT name STREQUAL "README.txt")
-            list(APPEND afw_notices "${name}")
-        endif()
-    endforeach()
-    # PureDark's licence, or the PDAFWPlugin.md notice that has accompanied the
-    # plugin in every CodiesVR release so far.
-    string(TOUPPER "${afw_notices}" afw_upper)
-    if(NOT afw_upper MATCHES "LICEN[CS]E|PDAFWPLUGIN\\.MD")
-        message(FATAL_ERROR "dist: PureDark's licence/notice (LICENSE* or PDAFWPlugin.md) "
-                            "is missing from ${afw}")
-    endif()
-    file(COPY ${afw_package_files} DESTINATION "${stage}/THIRD_PARTY/PureDarkAFW")
-    message(STATUS "dist: bundled PureDark AFW: PDAFWPlugin.dll ${afw_notices}")
+
+# PureDark's plugin ships with its notice, which must stay with it. Those
+# files are placed in THIRD_PARTY/PureDarkAFW locally (git-ignored); refuse to
+# package the DLL without them.
+set(afw "${SOURCE_DIR}/THIRD_PARTY/PureDarkAFW")
+if(NOT EXISTS "${afw}/PDAFWPlugin.dll")
+    message(FATAL_ERROR "dist: ${afw}/PDAFWPlugin.dll is missing")
 endif()
-if(INSTALLER_TEMPLATE)
-    if(NOT INSTALLER_PROFILE STREQUAL "legends" AND
-       NOT INSTALLER_PROFILE STREQUAL "grid2019")
-        message(FATAL_ERROR "Unknown GRID installer profile: ${INSTALLER_PROFILE}")
+file(GLOB afw_files LIST_DIRECTORIES false "${afw}/*")
+set(afw_notices "")
+set(afw_package_files "")
+foreach(f IN LISTS afw_files)
+    get_filename_component(name "${f}" NAME)
+    # Our setup is the package's only installer: PureDark's helper scripts
+    # are not part of the runtime component.
+    if(name MATCHES "\\.bat$")
+        continue()
     endif()
-    file(READ "${INSTALLER_TEMPLATE}" setup)
-    string(REPLACE "set \"PROFILE=%~1\"" "set \"PROFILE=${INSTALLER_PROFILE}\"" setup "${setup}")
-    string(REPLACE "set \"DETECT=%~2\"" "set \"DETECT=%~1\"" setup "${setup}")
-    if(INSTALLER_PROFILE STREQUAL "legends")
-        file(READ "${SOURCE_DIR}/installer/Install-OptiScaler.ps1" optional_setup)
-        string(APPEND setup "\n# CODIESVR_OPTIONAL_INSTALLER_BEGIN\n${optional_setup}")
+    list(APPEND afw_package_files "${f}")
+    if(NOT name STREQUAL "PDAFWPlugin.dll" AND NOT name STREQUAL "README.txt")
+        list(APPEND afw_notices "${name}")
     endif()
-    get_filename_component(installer_name "${INSTALLER}" NAME)
-    file(WRITE "${stage}/${installer_name}" "${setup}")
-else()
-    file(COPY "${INSTALLER}" DESTINATION "${stage}")
+endforeach()
+string(TOUPPER "${afw_notices}" afw_upper)
+if(NOT afw_upper MATCHES "LICEN[CS]E|PDAFWPLUGIN\\.MD")
+    message(FATAL_ERROR "dist: PureDark's licence/notice (LICENSE* or PDAFWPlugin.md) "
+                        "is missing from ${afw}")
 endif()
-# Same place relative to README.md as in the repository, so its link works.
-file(COPY "${GUIDE}" DESTINATION "${stage}/docs")
-if(PACKAGE STREQUAL "Dirt4VR")
-    file(COPY "${SOURCE_DIR}/docs/dirt4/CHANGELOG.md" DESTINATION "${stage}/docs/dirt4")
+file(COPY ${afw_package_files} DESTINATION "${stage}/THIRD_PARTY/PureDarkAFW")
+message(STATUS "dist: bundled PureDark AFW: PDAFWPlugin.dll ${afw_notices}")
+
+# OFXR-Bridge for OFXR AER. THIRD_PARTY/OFXR-Bridge holds the unmodified
+# files of an official 0.4.x release's ofxr folder plus its LICENSE
+# (git-ignored). Only what OFXR AER in a D3D12 game uses is packaged: the
+# layer DLL (FidelityFX optical flow is built in; NVIDIA flow uses the
+# driver's nvofapi64.dll) and its notices. Left out: the Vulkan queue layer,
+# the DLSS-G / DLSS-NR forwarders and runtime, the FSR 3.1 frame-generation
+# runtime and PureDark's PDAFWPlugin.dll (packaged once, above).
+set(ofxr "${SOURCE_DIR}/THIRD_PARTY/OFXR-Bridge")
+if(NOT EXISTS "${ofxr}/XR_APILAYER_XRFrameBridge_diagnostic.dll")
+    message(FATAL_ERROR "dist: ${ofxr}/XR_APILAYER_XRFrameBridge_diagnostic.dll is missing "
+                        "(copy in the ofxr folder of an OFXR-Bridge 0.4.x release)")
 endif()
+file(GLOB ofxr_licence LIST_DIRECTORIES false "${ofxr}/LICENSE*")
+if(NOT ofxr_licence)
+    message(FATAL_ERROR "dist: OFXR-Bridge's LICENSE is missing from ${ofxr}; "
+                        "it is GPL-3.0 and must ship with the layer")
+endif()
+set(ofxr_files "${ofxr}/XR_APILAYER_XRFrameBridge_diagnostic.dll" ${ofxr_licence})
+foreach(name IN ITEMS README.txt THIRD_PARTY.md licenses)
+    if(EXISTS "${ofxr}/${name}")
+        list(APPEND ofxr_files "${ofxr}/${name}")
+    endif()
+endforeach()
+file(COPY ${ofxr_files} DESTINATION "${stage}/THIRD_PARTY/OFXR-Bridge")
+file(COPY "${SOURCE_DIR}/support/ofxr/ofxr_explicit.json"
+     DESTINATION "${stage}/THIRD_PARTY/OFXR-Bridge")
+file(GLOB_RECURSE stray "${stage}/THIRD_PARTY/OFXR-Bridge/PDAFWPlugin*")
+if(stray)
+    message(FATAL_ERROR "dist: a second PDAFWPlugin is in the OFXR folder: ${stray}")
+endif()
+message(STATUS "dist: bundled OFXR-Bridge into THIRD_PARTY/OFXR-Bridge")
 
 # Which source this was built from. "+" marks uncommitted changes.
 set(commit "unknown")

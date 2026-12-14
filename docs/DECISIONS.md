@@ -175,3 +175,16 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     from Streamline's slSetConstants (near / far of the depth DLSS
     receives). Rejected: Streamline's cameraPos/Right/Up/Fwd for the base
     (set after the seam, possibly already head-posed).
+
+30. **One PureDark plugin in the package; OFXR ships beside it** (user's
+    choice). The `dist` package and setup carry PDAFWPlugin.dll only in
+    `THIRD_PARTY\PureDarkAFW` (where the mod looks first; PureDark's .bat
+    helpers left out). OFXR-Bridge ships as its layer DLL, its GPL-3.0
+    notices and our `ofxr_explicit.json`, installed to `<game>\CodiesVR_OFXR`;
+    the release's own PDAFWPlugin.dll, Vulkan, DLSS-G/NR and FSR 3.1 files
+    are left out (dist fails if a PDAFWPlugin lands in the OFXR folder). A
+    `CodiesVR_OFXR` or plugin the user placed is kept; uninstall removes only
+    what setup placed (marker files). An existing non-mod dxgi.dll (ReShade)
+    is kept as `dxgi.dll.fmvr-original` and put back on uninstall; ReShade
+    does not run while the mod is installed (the proxy loads System32's
+    DXGI).
