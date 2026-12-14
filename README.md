@@ -41,7 +41,19 @@ existing `dxgi.dll` (ReShade or another mod) is kept as
 **Game Pass copy:** the mod goes in the game's `Content` folder inside the
 Xbox app's install folder (`XboxGames` by default). If Windows refuses the
 copy, run the setup as administrator. As with Steam, the mod sets the
-game's display mode, resolution and motion blur itself when the game starts.
+game's settings itself when the game starts.
+
+## Game settings the mod sets
+
+Each time the game starts, the mod sets these in the game's settings file
+(a backup `UserConfigSelections.fmvr-backup` is kept beside it):
+
+| Setting | Value | Why |
+|---|---|---|
+| Display mode | Windowed | Resolution then shows "Native window resolution": the game renders at the size the mod gives its window, the headset's render size |
+| Motion blur, Motion blur in cockpit | Off | Blur smears between frames that belong to different eyes |
+| Ray tracing | Off | Frame time the headset needs |
+| Performance target | Unlocked | A target caps the game below the headset's refresh rate |
 
 ## Update or uninstall
 

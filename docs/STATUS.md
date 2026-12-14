@@ -41,7 +41,7 @@ build (camera seam on, probe off). The user's `forzavr.ini`, with
 ReShade `dxgi.dll_` is untouched. `forzavr_origin.ini` and `xrsim.log` were
 written by test runs. The game's own settings now use the **Cockpit** camera
 (Gameplay & HUD > Camera View), changed during the hunt. Since 2026-12-11
-the mod has set the game to windowed with motion blur off
+the mod has set the game to windowed with motion blur and ray tracing off and the frame rate unlocked
 (`UserConfigSelections`; the user's previous file is kept as
 `UserConfigSelections.fmvr-backup`).
 

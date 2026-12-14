@@ -258,3 +258,10 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     (Steam libraries; `<drive>:\<.GamingRoot folder>\Forza Motorsport\Content`)
     with a checkbox each, plus "another folder" and cancel
     (`installer/setup/choose-game-folders.ps1`, packaged under `setup\`).
+
+40. **The mod also forces ray tracing off and the frame rate unlocked**
+    (2026-12-14, user's requirement for good quality): `IDS_RaytracingQuality_Label`
+    = IDS_Off, `IDS_Framerate_Label` = IDS_FramerateUnlocked (value names
+    as the game wrote them in both copies' files), with windowed ("Native
+    window resolution") and both motion blur options off as before.
+    RTAO / RTGI quality are left to the user.

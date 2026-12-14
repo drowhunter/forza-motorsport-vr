@@ -51,6 +51,11 @@ inline bool PatchUserConfig(std::string* text, int size) {
     // seen accepted by the game for these two).
     SetOption(text, "IDS_MotionBlurQuality_Label", "IDS_Off");
     SetOption(text, "IDS_MotionBlurInCockpit_Label", "IDS_Off");
+    // Ray tracing costs frame time the headset needs; a frame-rate target
+    // caps the game below the headset's refresh (value names as the game
+    // writes them).
+    SetOption(text, "IDS_RaytracingQuality_Label", "IDS_Off");
+    SetOption(text, "IDS_Framerate_Label", "IDS_FramerateUnlocked");
     return *text != before;
 }
 

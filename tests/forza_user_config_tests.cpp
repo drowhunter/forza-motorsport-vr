@@ -19,6 +19,8 @@ int main() {
         "    <option id=\"IDS_ResolutionScale_Label\" value=\"IDS_ResolutionScale_100PERCENT\"/>\r\n"
         "    <option id=\"IDS_MotionBlurQuality_Label\" value=\"IDS_Dynamic\"/>\r\n"
         "    <option id=\"IDS_MotionBlurInCockpit_Label\" value=\"IDS_Dynamic\"/>\r\n"
+        "    <option id=\"IDS_RaytracingQuality_Label\" value=\"IDS_High\"/>\r\n"
+        "    <option id=\"IDS_Framerate_Label\" value=\"IDS_Framerate60\"/>\r\n"
         "  </selections>\r\n</UserConfig>\r\n";
 
     std::string text = original;
@@ -34,6 +36,11 @@ int main() {
             "motion blur off");
     Require(text.find("\"IDS_MotionBlurInCockpit_Label\" value=\"IDS_Off\"") != std::string::npos,
             "cockpit motion blur off");
+    Require(text.find("\"IDS_RaytracingQuality_Label\" value=\"IDS_Off\"") != std::string::npos,
+            "ray tracing off");
+    Require(text.find("\"IDS_Framerate_Label\" value=\"IDS_FramerateUnlocked\"") !=
+                std::string::npos,
+            "frame rate unlocked");
     Require(text.find("<ShowFramerate value=\"0\"/>") != std::string::npos, "others untouched");
     Require(!PatchUserConfig(&text, 2880), "second patch is a no-op");
 
