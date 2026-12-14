@@ -1079,8 +1079,9 @@ struct Tracker {
                     list->Reset(allocator, nullptr);
                     drawn = hudLayerPass.Record(g_device, list, hud, chain.images[index].texture,
                                                 chain.format, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                    hudLayerCleared = hooks12::ClearHudTexture(list, hud) || hudLayerCleared;
                     list->Close();
-                    if (drawn) {
+                    if (drawn || hudLayerCleared) {
                         ID3D12CommandList* lists[] = {list};
                         g_queue->ExecuteCommandLists(1, lists);
                         g_queue->Signal(fence, ++fenceValue);
@@ -1091,6 +1092,28 @@ struct Tracker {
             }
         }
         return drawn;
+    }
+
+    // The race HUD texture taken this frame must be cleared once it has been
+    // read (hooks12::ClearHudTexture). Frames that do not read it clear it
+    // here, on its own small submission.
+    bool hudLayerCleared = false;
+    void ClearHudLayer(ID3D12Resource* hud) {
+        if (hud == nullptr || hudLayerCleared || !EnsureCopyObjects()) return;
+        if (fence->GetCompletedValue() < fenceValue) {
+            fence->SetEventOnCompletion(fenceValue, fenceEvent);
+            ::WaitForSingleObject(fenceEvent, 1000);
+        }
+        allocator->Reset();
+        list->Reset(allocator, nullptr);
+        const bool cleared = hooks12::ClearHudTexture(list, hud);
+        list->Close();
+        if (cleared) {
+            ID3D12CommandList* lists[] = {list};
+            g_queue->ExecuteCommandLists(1, lists);
+            g_queue->Signal(fence, ++fenceValue);
+            hudLayerCleared = true;
+        }
     }
 
     // Copies `source` (currently in `sourceState`, and left in it) into the
@@ -1723,6 +1746,12 @@ struct Tracker {
         ID3D12Resource* splitScene =
             static_cast<ID3D12Resource*>(hooks12::TakeSplitSceneTexture(&fullScreenUi));
         ID3D12Resource* hudLayer = static_cast<ID3D12Resource*>(hooks12::TakeHudTexture());
+        // Every return below leaves the taken HUD texture cleared.
+        hudLayerCleared = false;
+        struct HudClearOnExit {
+            Tracker* self; ID3D12Resource* hud;
+            ~HudClearOnExit() { self->ClearHudLayer(hud); }
+        } hudClearOnExit{this, hudLayer};
         if (splitScene == nullptr && hudLayer != nullptr) {
             splitScene = SceneFromBackbuffer(gameSwapChain);
             if (splitScene == nullptr) hudLayer = nullptr;

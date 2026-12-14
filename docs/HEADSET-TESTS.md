@@ -137,6 +137,6 @@ been reset to 0.
 2. Is the black bar at the bottom gone? Is there a thin dark edge at the
    top and bottom instead, and does it bother you? (VR menu > Settings >
    "Centre the view vertically" turns it off to compare.)
-3. OFXR AER: does the HUD still flicker? If so, please send forzavr.log
-   right after the race (it now notes each second the HUD panel dropped
-   out).
+3. OFXR AER: does the HUD still flicker or dim (the speedometer dial's
+   see-through backing going lighter or darker)? About how often? Please
+   send forzavr.log right after the race either way.

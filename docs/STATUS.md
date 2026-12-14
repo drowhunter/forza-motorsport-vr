@@ -92,10 +92,24 @@ the mod has set the game to windowed with motion blur off
   Seconds in which the panel drops out are now logged ("HUD panel: ...
   dropped"). AFW depth never lined up: fixed [S]. Black bar at the bottom
   (Virtual Desktop): view centring [S].
+- **HUD dial "dimming" (run 9, clarified 2026-12-14):** not a drop-out
+  but a recurring brightness change, most visible on the speedometer dial.
+  xrsim (OFXR AER, 520 HUD panel dumps over three races): now and then one
+  frame shows the translucent backings of the dial and the minimap brighter
+  (colour +4/255, alpha unchanged; opaque text unchanged); about 1 frame in
+  150-300 sampled. Not a doubled draw (alpha would rise). The game's own
+  composite (HUD left in the picture, 300 dumps) showed no such jump in the
+  minimap backing [S, weak: rain noise]. The redirected HUD texture is now
+  cleared after the panel reads it instead of at the game's first bind per
+  Present (DECISIONS 37); the rare bright frame remained (1 of 300).
+  Redirected binds per frame are now logged when they change, to find what
+  differs on those frames. Cause open.
 
 ## Next
 
 1. [H] Headset run 10 (HEADSET-TESTS round 6): AFW alignment, the
-   bottom bar, the OFXR HUD flicker with the new log.
-2. [H] Longer race (30 min+) to confirm the frame rate holds.
+   bottom bar, the OFXR HUD dial dimming with the new log.
+2. [S] HUD dimming: an xrsim race with the bind log; compare the bind
+   pattern of the frames where the dial backing is brighter.
+3. [H] Longer race (30 min+) to confirm the frame rate holds.
 3. [S] Build `dist` and run the setup against the game folder (with the user's OK).

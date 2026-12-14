@@ -228,3 +228,12 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     bottom. The submitted pose carries the pitch, so the picture stays
     fixed in the world. Supersedes nothing; 33 stays as a manual override
     but its premise (near 0.3) was wrong: the depth's near plane is 0.1.
+
+37. **The redirected race HUD texture is cleared by its reader**, on the
+    game's queue right after the panel took it (or, on frames that do not
+    show it, on its own submission), and at a game bind only after creation
+    or when a frame's HUD was never taken. Before, it was cleared at the
+    game's first bind per Present, which assumes the game never records the
+    next frame's HUD before this frame's Present. It did not remove the rare
+    bright dial-backing frame (STATUS, open issues), so that has another
+    cause; kept because it removes the assumption.

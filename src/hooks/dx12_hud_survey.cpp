@@ -438,15 +438,27 @@ void STDMETHODCALLTYPE CopyResourceDetour(ID3D12GraphicsCommandList* list,
 // into the full-size RGBA16F target that also holds the scene, through
 // render target views it copied from a staging heap; the scene composite
 // uses the view it created. Binds of those copied views go to a texture of
-// ours instead (cleared at its first bind each frame), which becomes the HUD
-// panel. Active while the headset wants a HUD split, or under probe 15.
+// ours instead, which becomes the HUD panel. Active while the headset wants a
+// HUD split, or under probe 15.
+//
+// The texture is cleared by its reader (ClearHudTexture, on the queue right
+// after the panel took it), not at the game's first bind of a frame: the game
+// sometimes records the next frame's HUD before the Present that ends this
+// one, so a per-Present clear was skipped and that frame's HUD was drawn over
+// the previous one, doubling every translucent backing (headset run 9: the
+// speedometer dial "dimming"). A bind clears only after creation, or when the
+// previous frame's HUD was never taken.
 std::atomic<bool> g_redirectWanted{false};
 bool g_redirectUsedThisFrame = false;
 bool g_redirectFramePending = false;
 ID3D12Resource* g_redirectTexture = nullptr;
 ID3D12DescriptorHeap* g_redirectHeap = nullptr;
 std::atomic<UINT64> g_presentCount{0};
-UINT64 g_redirectClearedAt = ~0ull;
+bool g_redirectNeedsClear = true;
+// Diagnostic: redirected binds per frame and which views, logged when they
+// change from one frame to the next (bounded).
+unsigned g_redirectBinds = 0;
+SIZE_T g_redirectViewSum = 0;
 bool RedirectTarget(ID3D12GraphicsCommandList* list, SIZE_T rtv,
                     D3D12_CPU_DESCRIPTOR_HANDLE* ours, bool* clear) {
     const int probe = g_hudProbe.load(std::memory_order_relaxed);
@@ -491,10 +503,11 @@ bool RedirectTarget(ID3D12GraphicsCommandList* list, SIZE_T rtv,
     }
     if (g_redirectHeap == nullptr) return false;
     *ours = g_redirectHeap->GetCPUDescriptorHandleForHeapStart();
-    const UINT64 frame = g_presentCount.load(std::memory_order_relaxed);
-    *clear = g_redirectClearedAt != frame;
-    g_redirectClearedAt = frame;
+    *clear = g_redirectNeedsClear;
+    g_redirectNeedsClear = false;
     g_redirectUsedThisFrame = true;
+    ++g_redirectBinds;
+    g_redirectViewSum += rtv;
     return true;
 }
 
@@ -896,6 +909,17 @@ void* TakeHudTexture() {
     return redirected ? g_redirectTexture : nullptr;
 }
 
+bool ClearHudTexture(ID3D12GraphicsCommandList* list, void* texture) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (texture == nullptr || texture != g_redirectTexture || g_redirectHeap == nullptr) {
+        return false;
+    }
+    const FLOAT transparent[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    list->ClearRenderTargetView(g_redirectHeap->GetCPUDescriptorHandleForHeapStart(), transparent,
+                                0, nullptr);
+    return true;
+}
+
 void* TakeSplitSceneTexture(bool* fullScreenUi) {
     std::lock_guard<std::mutex> lock(g_mutex);
     *fullScreenUi = g_fullScreenUiPending;
@@ -918,8 +942,24 @@ void SplitOnPresent(IDXGISwapChain* swapChain) {
     g_uiBindsThisFrame = 0;
     g_hudFramePending = g_hudDoneThisFrame;
     g_hudDoneThisFrame = false;
+    if (g_redirectFramePending) g_redirectNeedsClear = true;  // never taken: start clean
     g_redirectFramePending = g_redirectUsedThisFrame;
     g_redirectUsedThisFrame = false;
+    {
+        static unsigned lastBinds = 0;
+        static SIZE_T lastSum = 0;
+        static std::atomic<int> logged{0};
+        if (g_redirectBinds != 0 && (g_redirectBinds != lastBinds || g_redirectViewSum != lastSum) &&
+            fmvr::log::CountCall(logged) < 80) {
+            GVR_INFO("hud split: %u redirected binds this frame (views 0x%llx; previous %u)",
+                     g_redirectBinds, static_cast<unsigned long long>(g_redirectViewSum),
+                     lastBinds);
+        }
+        lastBinds = g_redirectBinds;
+        lastSum = g_redirectViewSum;
+        g_redirectBinds = 0;
+        g_redirectViewSum = 0;
+    }
     g_redirectWanted.store(wanted);
     // Off: the 3-target pass's RGBA8 target turned out not to hold the race
     // HUD (2026-12-13, xrsim: the HUD stayed in the picture and the layer
