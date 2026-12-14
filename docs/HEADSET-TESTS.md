@@ -142,6 +142,13 @@ been reset to 0.
    the whole HUD ever blink off? Please send forzavr.log right after the
    race either way.
 
+Answers (2026-12-14):
+1. [H] Much better; objects within about 1 m of the face are not perfect
+   (a little ugly, tolerable).
+2. [H] Mostly gone; tolerable.
+3. [H] Flicker gone. The race log was overwritten by a later test launch,
+   so the HUD drop-out reasons from that race were not read.
+
 If the controller stops working mid-race: click the game window on the monitor
 (or Alt+Tab to it), then send `forzavr.log`; the "focus:" line names the program
 that took the foreground.

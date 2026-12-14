@@ -20,9 +20,9 @@ _Last updated: 2026-12-13 (headset run 8: HUD panel, seat buttons, loading scree
 | Overlay pad navigation | Fed from every XInput slot (ImGui's backend read slot 0 only). D-pad moves the focus, RB changes tab | [S] desktop |
 | Streamline (DLSS) guides for AFW | Wrapped; depth and motion vectors captured with DLSS on | [S] log |
 | PDAFWPlugin.dll | Copied to the game folder (`THIRD_PARTY\PureDarkAFW`, same file as GridVR's); AFW checkbox needs DLSS on | [S] file; [H] pending |
-| AFW depth / motion-vector region | Fixed 2026-12-14 (headset run 9: depth never lined up). Forza tags its DLSS inputs without extents, but the picture fills only the render-size top-left part (DLSS Quality: 1920 of 2880). The mod now takes the render size from slDLSSSetOptions / slDLSSGetOptimalSettings. xrsim, modes 1 and 3: the warped eye matches the real one; before, it broke at 2/3 of the width and height | [S] xrsim eye dumps; [H] pending |
+| AFW depth / motion-vector region | Fixed 2026-12-14 (headset run 9: depth never lined up). Forza tags its DLSS inputs without extents, but the picture fills only the render-size top-left part (DLSS Quality: 1920 of 2880). The mod now takes the render size from slDLSSSetOptions / slDLSSGetOptimalSettings. xrsim, modes 1 and 3: the warped eye matches the real one; before, it broke at 2/3 of the width and height | [S] xrsim eye dumps; [H] round 6: much better, objects within ~1 m of the face still a little off (tolerable) |
 | Frames without a HUD under AFW | AFW warps a copy of the backbuffer instead of skipping the frame (the status flapped about once a second and AFW's history reset) | [S] xrsim: no flapping in a race |
-| Vertical view centring | `centre_view = 1` (VR menu, Settings): the rendered view is pitched to the middle of the headset's vertical field of view (Quest 3: -5.5 degrees), so the gap the game cannot render (it stops at 90.7 degrees high) is split top and bottom instead of a black bar at the bottom (headset run 9, Virtual Desktop) | [S] xrsim layer poses; [H] pending |
+| Vertical view centring | `centre_view = 1` (VR menu, Settings): the rendered view is pitched to the middle of the headset's vertical field of view (Quest 3: -5.5 degrees), so the gap the game cannot render (it stops at 90.7 degrees high) is split top and bottom instead of a black bar at the bottom (headset run 9, Virtual Desktop) | [S] xrsim layer poses; [H] round 6: mostly gone, tolerable |
 | AFW camera base matrix | Wired 2026-12-14: the live camera seam records the pre-head camera (inverse of the slot-40 view, rows right/up/backward) and DLSS's near/far for each eye. Before this every captured depth/motion-vector set was dropped and AFW waited forever. xrsim race, DLSS Quality: "AFW: active (DLSS guides, PureDark AFW)", mode 3, eyes correct | [S] xrsim; [H] pending |
 | OFXR AER frame generation | `frame_generation = ofxr_aer` (VR menu: Frame generation > OFXR AER, then restart). Loads the private OFXR-Bridge 0.4.0 layer from `OFXR` beside `dxgi.dll` (installed in the game folder), process-local, never the tray's. xrsim race: source 60 fps, fresh pairs 30 fps, provider ready, 0 errors; eyes correct at yaw 0 and 20; HUD panel layer kept; pause goes to the virtual screen and back | [S] xrsim; [H] pending |
 | Render size for the headset | **Virtual window** (DECISIONS 19): the game is told its window and display are the render size (window queries, WM_SIZE, current display mode, DXGI mode list); it chooses that size itself at start-up and renders the headset's shape (xrsim: 3920x2880, 108.1 x 90.7 degrees, eye dump correct). The real window stays `window_size` wide. Size fixed per session: changes in the overlay dropdown (DECISIONS 22) apply at the next start | [S] xrsim; [H] pending |
@@ -111,7 +111,7 @@ the mod has set the game to windowed with motion blur off
 
 ## Next
 
-1. [H] Headset run 10 (HEADSET-TESTS round 6): AFW alignment, the
-   bottom bar, the OFXR HUD dial dimming with the new log.
+1. Headset run 10 (round 6) done: AFW much better (near field still a
+   little off), bottom bar mostly gone, HUD dimming gone [H].
 2. [H] Longer race (30 min+) to confirm the frame rate holds.
 3. [S] Build `dist` and run the setup against the game folder (with the user's OK).
