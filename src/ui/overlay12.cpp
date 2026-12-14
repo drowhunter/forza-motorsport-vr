@@ -14,6 +14,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
+#include <cwchar>
 #include <atomic>
 #include <string>
 #include <vector>
@@ -159,7 +160,46 @@ void KeepDesktopWindowSize(HWND window) {
 
 bool IsModHotkey(int vk);
 
+// The executable name of the process that owns a thread, or "" if unknown.
+std::wstring ThreadProcessName(DWORD thread) {
+    std::wstring name;
+    const HANDLE threadHandle = ::OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, thread);
+    if (!threadHandle) return name;
+    const DWORD process = ::GetProcessIdOfThread(threadHandle);
+    ::CloseHandle(threadHandle);
+    const HANDLE processHandle = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process);
+    if (!processHandle) return name;
+    wchar_t path[MAX_PATH]{};
+    DWORD length = MAX_PATH;
+    if (::QueryFullProcessImageNameW(processHandle, 0, path, &length)) {
+        const wchar_t* slash = std::wcsrchr(path, L'\\');
+        name = slash ? slash + 1 : path;
+    }
+    ::CloseHandle(processHandle);
+    return name;
+}
+
+// Windows sends controller input (Windows.Gaming.Input) only to the
+// foreground window, and with run_unfocused the game keeps rendering, so a
+// lost focus shows in the headset only as dead controls. Log each change and
+// the program that took the foreground (bounded).
+void LogFocusChange(UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message != WM_ACTIVATEAPP) return;
+    static int budget = 200;
+    if (budget <= 0) return;
+    --budget;
+    if (wParam) {
+        GVR_INFO("focus: the game window is in front again");
+        return;
+    }
+    const std::wstring taker = ThreadProcessName(static_cast<DWORD>(lParam));
+    GVR_WARN("focus: the game window lost the foreground to %ls; the controller gets no input "
+             "until the game window is clicked or Alt+Tabbed back",
+             taker.empty() ? L"(unknown program)" : taker.c_str());
+}
+
 LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    LogFocusChange(message, wParam, lParam);
     if (g_visible || g_guideOpen) {
         LPARAM forImGui = lParam;
         RECT client{};

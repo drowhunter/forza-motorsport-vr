@@ -141,3 +141,7 @@ been reset to 0.
    see-through backing going lighter or darker)? It should be gone. Does
    the whole HUD ever blink off? Please send forzavr.log right after the
    race either way.
+
+If the controller stops working mid-race: click the game window on the monitor
+(or Alt+Tab to it), then send `forzavr.log`; the "focus:" line names the program
+that took the foreground.

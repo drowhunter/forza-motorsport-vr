@@ -423,3 +423,15 @@ active. [S] log + xrsim eye dump; picture quality [H].
   eye was clean. Not usable. Cause not investigated (DECISIONS 38).
 - OFXR's AER multipliers are 2X and 4X ("AER skips 3X"); its 4X needs
   DLSS multi-frame generation hardware. From the DLL's strings, not run.
+
+## Controller input and window focus (2026-12-14)
+
+- [H] User: mid-race the Xbox pad stopped driving the game (pad still
+  connected). The log had a burst of 14 GetClientRect calls at that time
+  and nothing else; the VR menu was closed, no test tools ran.
+- Windows.Gaming.Input delivers controller readings only to the
+  foreground window; with `run_unfocused = 1` the game keeps rendering in
+  the headset, so a lost foreground looks like dead controls.
+- [S] The log now records each WM_ACTIVATEAPP: "focus: ... lost the
+  foreground to <program>.exe" and "in front again" (bounded to 200).
+  Verified by opening Notepad over the game and switching back.
