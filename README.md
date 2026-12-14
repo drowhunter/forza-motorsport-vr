@@ -40,9 +40,12 @@ existing `dxgi.dll` (ReShade or another mod) is kept as
 
 **Game Pass copy:** the mod goes in the game's `Content` folder inside the
 Xbox app's install folder (`XboxGames` by default). If Windows refuses the
-copy, run the setup as administrator. The mod does not change the Game
-Pass copy's graphics settings: in the game's video settings, set the
-display mode to windowed and turn motion blur off.
+copy, run the setup as administrator. The mod cannot change the Game
+Pass copy's graphics settings, so set them in the game's Video settings:
+Display mode **Windowed**, Resolution **the size the VR menu names**
+(VR menu > Settings; the largest size in the list), and motion blur off.
+At a lower resolution the race stays on the virtual screen and the picture
+is blurry.
 
 ## Update or uninstall
 
