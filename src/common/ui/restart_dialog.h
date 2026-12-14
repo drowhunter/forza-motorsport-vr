@@ -24,6 +24,8 @@ Choice Draw(const ImVec2& centre);
 // Starts a hidden helper that waits for this process to exit and then starts
 // the game again through Steam, then ends this process. Returns false, and
 // keeps the game running, if the helper could not be started.
-bool RestartGame(unsigned steamAppId);
+// Relaunches through Steam (steam://rungameid/<id>) or, with packageApp set,
+// through the shell's AppsFolder entry of a Store / Game Pass package.
+bool RestartGame(unsigned steamAppId, const wchar_t* packageApp = nullptr);
 
 }  // namespace fmvr::restart

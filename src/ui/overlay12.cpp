@@ -1406,7 +1406,10 @@ void DrawMenu(const xr12::Stats& stats, const ImVec2& display) {
     ImGui::End();
     if (restart::Draw(ImVec2(display.x * 0.5f, display.y * 0.5f)) == restart::Choice::Restart) {
         g_restartFailed = !vr12::SaveSettings() ||
-                          !restart::RestartGame(vr12::CurrentGame().steamAppId);
+                          !restart::RestartGame(vr12::CurrentGame().steamAppId,
+                                               vr12::CurrentGame().edition == vr12::Edition::GamePass
+                                                   ? vr12::kGamePassApp
+                                                   : nullptr);
     }
 }
 

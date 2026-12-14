@@ -152,3 +152,14 @@ Answers (2026-12-14):
 If the controller stops working mid-race: click the game window on the monitor
 (or Alt+Tab to it), then send `forzavr.log`; the "focus:" line names the program
 that took the foreground.
+
+## Round 7 (2026-12-14, Game Pass copy)
+
+Install with the new package's setup, ticking the Game Pass copy (and Steam
+too, to update it). In the game's video settings set windowed and motion
+blur off. Set `log = 1` in `D:\XboxGames\Forza Motorsport\Content\forzavr.ini`.
+
+1. Game Pass: start from the Xbox app. Is the cockpit head-tracked in
+   stereo, as in the Steam copy? Menus on the virtual screen?
+2. Do AFW and OFXR AER work there as in the Steam copy?
+3. Send `forzavr.log` from the Content folder.

@@ -6,6 +6,7 @@
 #
 # Layout of the package:
 #   dxgi.dll, ForzaMotorsportVR-Setup.bat, README.md, LICENSE, VERSION.txt
+#   setup\choose-game-folders.ps1  the setup's chooser (Steam / Game Pass copies)
 #   forzavr.ini                the starting settings: logging off (the
 #                              installer copies it only where none exists)
 #   THIRD_PARTY\PureDarkAFW\   PDAFWPlugin.dll + PureDark's notice (one copy)
@@ -28,6 +29,7 @@ file(COPY "${DLL}"
           "${SOURCE_DIR}/README.md"
           "${SOURCE_DIR}/LICENSE"
      DESTINATION "${stage}")
+file(COPY "${SOURCE_DIR}/installer/setup/choose-game-folders.ps1" DESTINATION "${stage}/setup")
 
 # Starting settings for a first install: logging off. Every other setting
 # keeps the mod's default; the mod fills in the rest when it saves.

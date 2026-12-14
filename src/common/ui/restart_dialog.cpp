@@ -117,17 +117,24 @@ Choice Draw(const ImVec2& centre) {
     return choice;
 }
 
-bool RestartGame(unsigned steamAppId) {
+bool RestartGame(unsigned steamAppId, const wchar_t* packageApp) {
     wchar_t system[MAX_PATH]{};
     if (::GetSystemDirectoryW(system, MAX_PATH) == 0) return false;
-    // The helper waits for this process to go so Steam no longer sees the
-    // game running, then asks Steam to start it.
+    // The helper waits for this process to go so the launcher no longer sees
+    // the game running, then asks it (Steam, or the shell for a package) to
+    // start it again.
+    wchar_t target[256]{};
+    if (packageApp) {
+        std::swprintf(target, 256, L"shell:AppsFolder\\%ls", packageApp);
+    } else {
+        std::swprintf(target, 256, L"steam://rungameid/%u", steamAppId);
+    }
     wchar_t command[1024]{};
     std::swprintf(command, 1024,
                   L"\"%ls\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive "
                   L"-WindowStyle Hidden -Command \"Wait-Process -Id %lu -ErrorAction "
-                  L"SilentlyContinue; Start-Sleep -Seconds 3; Start-Process 'steam://rungameid/%u'\"",
-                  system, ::GetCurrentProcessId(), steamAppId);
+                  L"SilentlyContinue; Start-Sleep -Seconds 3; Start-Process '%ls'\"",
+                  system, ::GetCurrentProcessId(), target);
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESHOWWINDOW;
@@ -147,7 +154,7 @@ bool RestartGame(unsigned steamAppId) {
     }
     ::CloseHandle(process.hThread);
     ::CloseHandle(process.hProcess);
-    GVR_INFO("restart: exiting; Steam starts app %u again shortly", steamAppId);
+    GVR_INFO("restart: exiting; %ls starts again shortly", target);
     ::TerminateProcess(::GetCurrentProcess(), 0);
     return true;
 }

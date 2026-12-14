@@ -247,3 +247,14 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     generated eye was smeared and doubled, with the car standing still
     (ENGINE-NOTES "OFXR AER with DLSS motion vectors"). The code is kept
     on the local branch `experiment/ofxr-dlss-vectors`.
+
+39. **Steam and Xbox app / Game Pass copies are both supported**
+    (2026-12-14). The mod recognises either executable
+    (`vr12::Edition`); restart goes through `steam://rungameid` or the
+    package's `shell:AppsFolder\...!ReleaseFinal`; the Steam copy's
+    `UserConfigSelections` is patched only for the Steam copy (the Game
+    Pass copy's settings are in the Xbox app's storage: the user sets
+    windowed and motion blur off). The setup lists every copy it finds
+    (Steam libraries; `<drive>:\<.GamingRoot folder>\Forza Motorsport\Content`)
+    with a checkbox each, plus "another folder" and cancel
+    (`installer/setup/choose-game-folders.ps1`, packaged under `setup\`).

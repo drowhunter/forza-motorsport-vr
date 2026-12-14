@@ -6,6 +6,7 @@
 
 #include "common/util/log.h"
 #include "forza_user_config.h"
+#include "vr12_game.h"
 #include "vr12_settings.h"
 
 namespace fmvr::vr12 {
@@ -63,6 +64,9 @@ std::wstring ConfigPath() {
 // False if the file is not there (the game writes it on its first run). The
 // first time, the untouched file is kept beside it as *.fmvr-backup.
 bool ApplyToConfig(int size) {
+    // Only the Steam copy keeps its settings in this file; the Game Pass copy
+    // keeps them in the Xbox app's own storage, which is left alone.
+    if (CurrentGame().edition != Edition::Steam) return false;
     const std::wstring path = ConfigPath();
     std::string text;
     if (path.empty() || !ReadFile(path, &text)) return false;
@@ -82,12 +86,21 @@ bool ApplyRenderSize(int size) {
         GVR_INFO("game config: render resolution set to %d x %d (windowed)", size, size);
         return true;
     }
+    if (CurrentGame().edition == Edition::GamePass) {
+        GVR_INFO("game config: Game Pass copy; its settings file is not changed (set windowed "
+                 "and motion blur off in the game's video settings)");
+        return false;
+    }
     GVR_WARN("game config: could not set the render resolution in UserConfigSelections");
     return false;
 }
 
 void ApplyGameConfigAtStartup() {
     LoadSettings();
+    if (CurrentGame().edition == Edition::GamePass) {
+        GVR_INFO("game config: Game Pass copy; the game's settings file is not changed");
+        return;
+    }
     ApplyToConfig(GetSettings().renderSize.load());
 }
 

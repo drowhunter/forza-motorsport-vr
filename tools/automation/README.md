@@ -6,6 +6,9 @@ importing the skill's `camfind` modules directly.
 - `key.py KEY[,KEY...]` - scan-coded key presses to the game window. It
   refocuses the game once and refuses (exit 1) if the game is still not
   in front, so keys never land in another program.
+- `FMVR_EDITION=gamepass` before `trial.sh` / `race.sh` runs the Game Pass
+  copy (profile `vrmod_gamepass.json`). Its title screen ignores injected
+  keys while another window (Horizon Client) holds the foreground.
 - `race.sh ["<ini lines>"]` - launch the current build (via `trial.sh`),
   wait for the first Present, drive to a standing start, screenshot. Some
   launches (often right after killing the game) take 10+ minutes before the

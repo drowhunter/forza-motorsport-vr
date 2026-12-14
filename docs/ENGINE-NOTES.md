@@ -435,3 +435,28 @@ active. [S] log + xrsim eye dump; picture quality [H].
 - [S] The log now records each WM_ACTIVATEAPP: "focus: ... lost the
   foreground to <program>.exe" and "in front again" (bounded to 200).
   Verified by opening Notepad over the game and switching back.
+
+## Xbox app / Game Pass copy (2026-12-14)
+
+- [S] Installed at `D:\XboxGames\Forza Motorsport\Content`; executable
+  `forza_gaming.desktop.x64_release_final.exe`, package
+  `Microsoft.ForzaMotorsport_8wekyb3d8bbwe` 1.859.7102.0 (app id
+  `ReleaseFinal`), the same version as Steam's
+  `forza_steamworks_release_final.exe`. Same DLLs (Streamline, DLSS,
+  FSR2, D3D12Core).
+- [S] Started directly from the exe (with XR_RUNTIME_JSON for xrsim) it
+  runs; `dxgi.dll` in `Content` is loaded. The process reports its folder
+  as `C:\Program Files\WindowsApps\Microsoft.ForzaMotorsport_1.859.7102.0_x64__8wekyb3d8bbwe\`,
+  a view of `Content`: files the mod reads and writes there (ini, log)
+  land in `Content`.
+- [S] With the exe name accepted, the same hooks install: camera probe
+  (CPresentationCamera vtable +0x447F2E8, as Steam), the camera seam,
+  CCamDriver FOV, Streamline, HUD split; title screen reached, no errors.
+  In-race VR not tested: a Horizon Client window took the foreground
+  repeatedly, so neither keyboard nor virtual-pad input reached the game.
+- [S] It does not use `%LOCALAPPDATA%\Microsoft.ForzaMotorsport\User_SteamLocalStorageDirectory`
+  (nothing there changed); its settings live in the Xbox app's storage,
+  which the mod does not touch.
+- [S] Each `drive:\.GamingRoot` names the Xbox app's install folder:
+  "RGBX", a 4-byte version, then the folder as NUL-terminated UTF-16
+  (`XboxGames` here).

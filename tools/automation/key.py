@@ -26,12 +26,15 @@ def game_in_front():
     buf = ctypes.create_unicode_buffer(520); n = wintypes.DWORD(520)
     ok = q and k.QueryFullProcessImageNameW(q, 0, buf, ctypes.byref(n))
     if q: k.CloseHandle(q)
-    return bool(ok) and buf.value.lower().endswith("forza_steamworks_release_final.exe")
+    return bool(ok) and buf.value.lower().endswith(("forza_steamworks_release_final.exe",
+                                                    "forza_gaming.desktop.x64_release_final.exe"))
 hold = float(sys.argv[2]) if len(sys.argv) > 2 else 0.3
 for k in sys.argv[1].split(","):
     if not game_in_front():
         import subprocess
-        subprocess.run([sys.executable, "C:/Users/tj/.claude/skills/vr-mod/scripts/vrmod.py", "game", "focus"],
+        import os
+        subprocess.run([sys.executable, "C:/Users/tj/.claude/skills/vr-mod/scripts/vrmod.py",
+                        "--profile", os.environ.get("FMVR_PROFILE", "vrmod.json"), "game", "focus"],
                        cwd="D:/Modding/ForzaMotorSportVR", capture_output=True)
         time.sleep(0.5)
     if not game_in_front():

@@ -2,8 +2,14 @@
 # race.sh ["<ini lines>"] -- launch with the current build and drive to a standing
 # start; waits for the title screen instead of a fixed time.
 S="$(cd "$(dirname "$0")" && pwd)"; K="python $S/key.py"
-V="python /c/Users/tj/.claude/skills/vr-mod/scripts/vrmod.py"; G="/z/SteamLibrary/steamapps/common/Forza Motorsport"
-tasklist | grep -qi forza_steamworks && { echo "game already running"; exit 1; }
+if [ "$FMVR_EDITION" = gamepass ]; then
+  G="/d/XboxGames/Forza Motorsport/Content"; P=vrmod_gamepass.json
+else
+  G="/z/SteamLibrary/steamapps/common/Forza Motorsport"; P=vrmod.json
+fi
+export FMVR_PROFILE=$P
+V="python /c/Users/tj/.claude/skills/vr-mod/scripts/vrmod.py --profile $P"
+tasklist | grep -qiE "forza_steamworks|forza_gaming" && { echo "game already running"; exit 1; }
 $S/trial.sh "${1:-dev_keys = 1\n}" 10 2>/dev/null | head -1
 for i in $(seq 1 60); do grep -q "GetDisplayModeList" "$G/forzavr.log" && break; sleep 5; done
 # Some launches take 10+ minutes to start the headset session; keys sent

@@ -1,22 +1,24 @@
 @echo off
 rem ForzaMotorsportVR install / uninstall.
-rem Finds the Steam copy of Forza Motorsport, or asks for its folder, and
-rem copies the mod (dxgi.dll, which must sit next to this file), PureDark AFW
-rem and OFXR-Bridge into it. Run it again once the mod is installed to
-rem uninstall or update.
+rem Finds the Steam and the Xbox / PC Game Pass copies of Forza Motorsport,
+rem lets you tick which to install to (or choose another folder), and copies
+rem the mod (dxgi.dll, which must sit next to this file), PureDark AFW and
+rem OFXR-Bridge into each. Run it again to update or uninstall.
 rem
 rem   ForzaMotorsportVR-Setup.bat           interactive
-rem   ForzaMotorsportVR-Setup.bat /detect   only print the game folder it found
+rem   ForzaMotorsportVR-Setup.bat /console  ask in this window, without the chooser window
+rem   ForzaMotorsportVR-Setup.bat /detect   only print the game folders it found
 
 setlocal EnableExtensions EnableDelayedExpansion
-set "DETECT=%~1"
+set "MODE=%~1"
 rem Windows' own tools by full path: a different "find" earlier in PATH (Git, Cygwin)
 rem would otherwise be picked up.
 set "GAME=Forza Motorsport"
 set "MOD=ForzaMotorsportVR"
-set "FOLDER=Forza Motorsport"
-set "EXE=forza_steamworks_release_final.exe"
+set "STEAMEXE=forza_steamworks_release_final.exe"
+set "GPEXE=forza_gaming.desktop.x64_release_final.exe"
 set "SETUP=ForzaMotorsportVR-Setup.bat"
+set "PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 title %MOD% - Setup
 
 set "MARKER=forzavr.installed"
@@ -27,7 +29,7 @@ rem Lists the PureDark AFW files this installer placed, so uninstall removes onl
 set "AFWMARKER=forzavr-bundled.installed"
 rem Marks an OFXR folder this installer created, so uninstall removes only that one.
 set "OFXRMARKER=forzavr-bundled.installed"
-rem The game's graphics settings; the mod keeps the untouched file as *.fmvr-backup.
+rem The Steam copy's graphics settings; the mod keeps the untouched file as *.fmvr-backup.
 set "CFG=%LOCALAPPDATA%\Microsoft.ForzaMotorsport\User_SteamLocalStorageDirectory\ConnectedStorage\ForzaUserConfigSelections\UserConfigSelections"
 rem FMVR_TEST_CFG points uninstall at a scratch copy (for testing in a fake folder).
 if defined FMVR_TEST_CFG set "CFG=%FMVR_TEST_CFG%"
@@ -46,31 +48,70 @@ if not exist "!SRC!" (
 )
 set "PKG=%~dp0"
 if not exist "!PKG!THIRD_PARTY" set "PKG=%~dp0..\"
-
-rem --- find the game
-set "GAMEDIR="
-rem FMVR_NO_STEAM=1 skips the search (for testing the manual path).
-if not defined FMVR_NO_STEAM call :find_steam
-if /i "%DETECT%"=="/detect" (
-    if defined GAMEDIR (echo   Found: !GAMEDIR!) else (echo   Not found.)
-    exit /b 0
-)
-if defined GAMEDIR (
-    echo   Found !GAME! in:
-    echo     !GAMEDIR!
-    echo.
-) else (
-    call :ask_folder
-)
-if not defined GAMEDIR goto :fail
-
-rem --- the game must not be running: its files are in use
-"%SystemRoot%\System32\tasklist.exe" /fi "imagename eq %EXE%" 2>nul | "%SystemRoot%\System32\find.exe" /i "%EXE%" >nul
-if not errorlevel 1 (
-    echo   !GAME! is running. Close the game and run this again.
+set "CHOOSER=%~dp0setup\choose-game-folders.ps1"
+if not exist "!CHOOSER!" set "CHOOSER=%~dp0..\installer\setup\choose-game-folders.ps1"
+if not exist "!CHOOSER!" (
+    echo   setup\choose-game-folders.ps1 is missing. Unpack the whole zip and run this again.
     goto :fail
 )
 
+if /i "%MODE%"=="/detect" (
+    "%PS%" -NoProfile -ExecutionPolicy Bypass -File "!CHOOSER!" -Detect
+    exit /b 0
+)
+
+rem --- the game must not be running: its files are in use
+for %%E in ("%STEAMEXE%" "%GPEXE%") do (
+    "%SystemRoot%\System32\tasklist.exe" /fi "imagename eq %%~E" 2>nul | "%SystemRoot%\System32\find.exe" /i "%%~E" >nul
+    if not errorlevel 1 (
+        echo   !GAME! is running. Close the game and run this again.
+        goto :fail
+    )
+)
+
+rem --- which copies: a window with a checkbox per copy found, and a button for
+rem another folder (or the same in this window with /console)
+set "LIST=%TEMP%\fmvr-setup-%RANDOM%%RANDOM%.txt"
+set "CONSOLEFLAG="
+if /i "%MODE%"=="/console" set "CONSOLEFLAG=-Console"
+if not defined CONSOLEFLAG echo   Choose where to install in the window that opened...
+"%PS%" -NoProfile -ExecutionPolicy Bypass -File "!CHOOSER!" -Out "!LIST!" !CONSOLEFLAG!
+if errorlevel 1 (
+    echo   The folder chooser did not run.
+    del /q "!LIST!" >nul 2>&1
+    goto :fail
+)
+set "COUNT=0"
+if exist "!LIST!" for /f "usebackq delims=" %%D in ("!LIST!") do (
+    set /a COUNT+=1
+    set "DIR!COUNT!=%%D"
+)
+del /q "!LIST!" >nul 2>&1
+if !COUNT! equ 0 goto :cancelled
+
+for /l %%I in (1,1,!COUNT!) do (
+    set "GAMEDIR=!DIR%%I!"
+    call :process_folder
+)
+goto :done
+
+rem ==========================================================================
+:process_folder
+echo.
+echo   -------------------------------------------------------------------------
+set "EXE=%STEAMEXE%"
+set "EDITION=Steam"
+if exist "!GAMEDIR!\%GPEXE%" (
+    set "EXE=%GPEXE%"
+    set "EDITION=Game Pass"
+)
+echo   !GAME! ^(!EDITION!^):
+echo     !GAMEDIR!
+echo.
+if not exist "!GAMEDIR!\!EXE!" (
+    echo   The game is not in that folder; skipped.
+    exit /b 0
+)
 if exist "!GAMEDIR!\%MARKER%" goto :already_installed
 goto :install
 
@@ -78,8 +119,11 @@ rem ==========================================================================
 :already_installed
 echo   !MOD! is already installed in this folder.
 echo.
-"%SystemRoot%\System32\choice.exe" /c URC /n /m "  [U]ninstall, [R]einstall / update, or [C]ancel? "
-if errorlevel 3 goto :cancelled
+"%SystemRoot%\System32\choice.exe" /c URL /n /m "  [U]ninstall, [R]einstall / update, or [L]eave it as it is? "
+if errorlevel 3 (
+    echo   Left as it is.
+    exit /b 0
+)
 if errorlevel 2 goto :install
 goto :uninstall
 
@@ -100,12 +144,12 @@ if errorlevel 1 (
     echo   Could not copy dxgi.dll into the game folder.
     echo   If the game is installed under Program Files, right-click this file and
     echo   choose "Run as administrator".
-    goto :fail
+    exit /b 0
 )
 > "!GAMEDIR!\%MARKER%" echo !MOD!. Installed %DATE% %TIME%. Run !SETUP! again to uninstall.
 rem Starting settings (logging off). An existing forzavr.ini is the user's: kept.
-if not exist "!GAMEDIR!\forzavr.ini" if exist "%~dp0forzavr.ini" (
-    copy /y "%~dp0forzavr.ini" "!GAMEDIR!\forzavr.ini" >nul
+if not exist "!GAMEDIR!\forzavr.ini" if exist "!PKG!forzavr.ini" (
+    copy /y "!PKG!forzavr.ini" "!GAMEDIR!\forzavr.ini" >nul
 )
 
 echo   Installed.
@@ -114,7 +158,7 @@ call :install_ofxr
 echo.
 echo   How to use it:
 echo     - Connect your headset and make sure its OpenXR runtime is active,
-echo       then start !GAME! from Steam.
+echo       then start !GAME! from Steam or the Xbox app.
 echo     - F10, or both thumbsticks pressed in, opens the VR menu.
 echo     - F5 recentres. F6 sets home position. F7 resets it. F8 hides the HUD.
 echo     - Ctrl+Up/Down raise/lower the seat, Alt+Up/Down move it forward/back,
@@ -126,7 +170,7 @@ echo       frame generation off.
 echo.
 echo   The mod runs the game windowed with motion blur off. Your original
 echo   graphics settings are kept and put back when you uninstall.
-goto :done
+exit /b 0
 
 rem ==========================================================================
 :uninstall
@@ -134,7 +178,7 @@ echo.
 del /q "!GAMEDIR!\dxgi.dll" >nul 2>&1
 if exist "!GAMEDIR!\dxgi.dll" (
     echo   Could not remove dxgi.dll from the game folder.
-    goto :fail
+    exit /b 0
 )
 if exist "!GAMEDIR!\%ORIGINAL%" (
     move /y "!GAMEDIR!\%ORIGINAL%" "!GAMEDIR!\dxgi.dll" >nul
@@ -147,8 +191,8 @@ del /q "!GAMEDIR!\forzavr_mark_*.bmp" >nul 2>&1
 call :uninstall_afw
 call :uninstall_ofxr
 
-rem The game's own settings, as they were before the mod first touched them.
-if exist "!CFG!.fmvr-backup" (
+rem The Steam copy's own settings, as they were before the mod first touched them.
+if /i "!EDITION!"=="Steam" if exist "!CFG!.fmvr-backup" (
     copy /y "!CFG!.fmvr-backup" "!CFG!" >nul
     if errorlevel 1 (
         echo   Could not put back the game's original graphics settings; kept them in
@@ -159,56 +203,7 @@ if exist "!CFG!.fmvr-backup" (
     )
 )
 echo   !MOD! has been removed.
-goto :done
-
-rem ==========================================================================
-:find_steam
-rem Steam's own folder from the registry, then every library it knows about.
-set "STEAM="
-for /f "tokens=2,*" %%A in ('%SystemRoot%\System32\reg.exe query "HKCU\Software\Valve\Steam" /v SteamPath 2^>nul ^| %SystemRoot%\System32\find.exe /i "SteamPath"') do set "STEAM=%%B"
-if not defined STEAM for /f "tokens=2,*" %%A in ('%SystemRoot%\System32\reg.exe query "HKLM\SOFTWARE\WOW6432Node\Valve\Steam" /v InstallPath 2^>nul ^| %SystemRoot%\System32\find.exe /i "InstallPath"') do set "STEAM=%%B"
-if not defined STEAM exit /b
-set "STEAM=!STEAM:/=\!"
-call :check_library "!STEAM!"
-if defined GAMEDIR exit /b
-set "VDF=!STEAM!\steamapps\libraryfolders.vdf"
-if not exist "!VDF!" exit /b
-rem Lines look like:    "path"    "G:\\SteamLibrary"
-for /f usebackq^ tokens^=2^,4^ delims^=^" %%A in ("!VDF!") do (
-    if /i "%%A"=="path" if not defined GAMEDIR (
-        set "LIB=%%B"
-        set "LIB=!LIB:\\=\!"
-        call :check_library "!LIB!"
-    )
-)
-exit /b
-
-:check_library
-if exist "%~1\steamapps\common\%FOLDER%\%EXE%" set "GAMEDIR=%~1\steamapps\common\%FOLDER%"
-exit /b
-
-rem ==========================================================================
-:ask_folder
-echo   Could not find !GAME! automatically.
-echo.
-echo   Drag the !GAME! game folder (the one that contains %EXE%)
-echo   onto this window and press Enter. Press Enter on its own to cancel.
-echo.
-:ask_again
-set "INPUT="
-set /p "INPUT=  > "
-if not defined INPUT exit /b
-set "INPUT=!INPUT:"=!"
-rem The exe itself was dropped: use its folder.
-for %%F in ("!INPUT!") do if /i "%%~nxF"=="%EXE%" set "INPUT=%%~dpF"
-if "!INPUT:~-1!"=="\" set "INPUT=!INPUT:~0,-1!"
-if exist "!INPUT!\%EXE%" (
-    set "GAMEDIR=!INPUT!"
-    echo.
-    exit /b
-)
-echo   %EXE% is not in that folder. Try again, or press Enter to cancel.
-goto :ask_again
+exit /b 0
 
 rem ==========================================================================
 :install_afw
