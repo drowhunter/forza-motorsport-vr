@@ -101,6 +101,11 @@ VTableHook g_executeIndirectHook;
 VTableHook g_dispatchMeshHook;
 VTableHook g_drawIndexedHook;
 VTableHook g_barrierHook;
+// ID3D12GraphicsCommandList::Reset: a new recording.
+constexpr size_t kResetIndex = 10;
+using PFN_Reset = HRESULT(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12CommandAllocator*,
+                                              ID3D12PipelineState*);
+VTableHook g_resetHook;
 VTableHook g_enhancedBarrierHook;
 using PFN_Barrier = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT32,
                                              const D3D12_BARRIER_GROUP*);
@@ -182,6 +187,12 @@ std::atomic<bool> g_splitWanted{false};
 bool g_splitDoneThisFrame = false;  // the frame being recorded
 bool g_splitFramePending = false;   // handed to Present
 int g_uiBindsThisFrame = 0;         // UI-pass binds of the backbuffer, frame being recorded
+// Full-screen UI is told by two UI-pass binds of the backbuffer in one
+// command list recording (not per Present: the race HUD pass, one bind, is
+// sometimes recorded twice between two Presents). Lists with one bind since
+// their last Reset, and whether a list reached two this frame.
+std::vector<ID3D12GraphicsCommandList*> g_uiBoundLists;
+bool g_fullScreenUiThisFrame = false;
 bool g_fullScreenUiPending = false;
 
 // Forza's HUD (ENGINE-NOTES "HUD layer"): the game draws its 2D UI into its
@@ -441,24 +452,22 @@ void STDMETHODCALLTYPE CopyResourceDetour(ID3D12GraphicsCommandList* list,
 // ours instead, which becomes the HUD panel. Active while the headset wants a
 // HUD split, or under probe 15.
 //
-// The texture is cleared by its reader (ClearHudTexture, on the queue right
-// after the panel took it), not at the game's first bind of a frame: the game
-// sometimes records the next frame's HUD before the Present that ends this
-// one, so a per-Present clear was skipped and that frame's HUD was drawn over
-// the previous one, doubling every translucent backing (headset run 9: the
-// speedometer dial "dimming"). A bind clears only after creation, or when the
-// previous frame's HUD was never taken.
+// The texture is cleared at the first redirected bind of each command list
+// recording (a list's Reset starts a new one), not once per Present: Forza
+// records its HUD out of step with Present (between two Presents it records
+// the HUD pass twice about a third of the time, and almost nothing in
+// others), so a per-Present clear sometimes let one frame's HUD be drawn over
+// the previous one, which brightens every translucent backing
+// (headset run 9: the speedometer dial "dimming"). Clearing in the game's own
+// list also keeps the clear in order with the draws whatever queue runs it.
 std::atomic<bool> g_redirectWanted{false};
 bool g_redirectUsedThisFrame = false;
 bool g_redirectFramePending = false;
 ID3D12Resource* g_redirectTexture = nullptr;
 ID3D12DescriptorHeap* g_redirectHeap = nullptr;
 std::atomic<UINT64> g_presentCount{0};
-bool g_redirectNeedsClear = true;
-// Diagnostic: redirected binds per frame and which views, logged when they
-// change from one frame to the next (bounded).
-unsigned g_redirectBinds = 0;
-SIZE_T g_redirectViewSum = 0;
+// Lists that cleared the texture since their last Reset.
+std::vector<ID3D12GraphicsCommandList*> g_redirectClearedLists;
 bool RedirectTarget(ID3D12GraphicsCommandList* list, SIZE_T rtv,
                     D3D12_CPU_DESCRIPTOR_HANDLE* ours, bool* clear) {
     const int probe = g_hudProbe.load(std::memory_order_relaxed);
@@ -503,11 +512,17 @@ bool RedirectTarget(ID3D12GraphicsCommandList* list, SIZE_T rtv,
     }
     if (g_redirectHeap == nullptr) return false;
     *ours = g_redirectHeap->GetCPUDescriptorHandleForHeapStart();
-    *clear = g_redirectNeedsClear;
-    g_redirectNeedsClear = false;
+    *clear = true;
+    for (ID3D12GraphicsCommandList* cleared : g_redirectClearedLists) {
+        if (cleared == list) {
+            *clear = false;
+            break;
+        }
+    }
+    if (*clear) {
+        g_redirectClearedLists.push_back(list);
+    }
     g_redirectUsedThisFrame = true;
-    ++g_redirectBinds;
-    g_redirectViewSum += rtv;
     return true;
 }
 
@@ -523,6 +538,18 @@ void STDMETHODCALLTYPE OMSetRenderTargetsDetour(ID3D12GraphicsCommandList* list,
         const auto found = g_views.find(targets[0].ptr);
         if (found != g_views.end() && IsBackbuffer(found->second.resource)) {
             ++g_uiBindsThisFrame;
+            bool again = false;
+            for (ID3D12GraphicsCommandList* bound : g_uiBoundLists) {
+                if (bound == list) {
+                    again = true;
+                    break;
+                }
+            }
+            if (again) {
+                g_fullScreenUiThisFrame = true;
+            } else {
+                g_uiBoundLists.push_back(list);
+            }
         }
         if (!g_splitDoneThisFrame && g_sceneTexture != nullptr && found != g_views.end() &&
             IsBackbuffer(found->second.resource)) {
@@ -716,6 +743,33 @@ bool EnsureHudObjects(ID3D12GraphicsCommandList* list, ID3D12Resource* ui) {
     return ok;
 }
 
+HRESULT STDMETHODCALLTYPE ResetDetour(ID3D12GraphicsCommandList* list,
+                                      ID3D12CommandAllocator* allocator,
+                                      ID3D12PipelineState* state) {
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        auto& lists = g_redirectClearedLists;
+        for (size_t i = 0; i < lists.size(); ++i) {
+            if (lists[i] == list) {
+                lists[i] = lists.back();
+                lists.pop_back();
+                break;
+            }
+        }
+        if (lists.size() > 256) lists.clear();  // released lists never reset again
+        auto& ui = g_uiBoundLists;
+        for (size_t i = 0; i < ui.size(); ++i) {
+            if (ui[i] == list) {
+                ui[i] = ui.back();
+                ui.pop_back();
+                break;
+            }
+        }
+        if (ui.size() > 256) ui.clear();
+    }
+    return g_resetHook.Original<PFN_Reset>()(list, allocator, state);
+}
+
 void STDMETHODCALLTYPE ResourceBarrierDetour(ID3D12GraphicsCommandList* list, UINT count,
                                              const D3D12_RESOURCE_BARRIER* barriers) {
     ID3D12Resource* ui = g_uiTarget.load(std::memory_order_relaxed);
@@ -856,7 +910,8 @@ bool InstallHudSurveyHooks(ID3D12Device* device) {
                  device, kCopyDescriptorsSimpleIndex,
                  reinterpret_cast<void*>(&CopyDescriptorsSimpleDetour)) &&
              g_barrierHook.Install(list, kResourceBarrierIndex,
-                                   reinterpret_cast<void*>(&ResourceBarrierDetour));
+                                   reinterpret_cast<void*>(&ResourceBarrierDetour)) &&
+             g_resetHook.Install(list, kResetIndex, reinterpret_cast<void*>(&ResetDetour));
         ID3D12GraphicsCommandList7* list7 = nullptr;
         if (ok && SUCCEEDED(list->QueryInterface(IID_PPV_ARGS(&list7)))) {
             const bool hooked = g_enhancedBarrierHook.Install(
@@ -909,17 +964,6 @@ void* TakeHudTexture() {
     return redirected ? g_redirectTexture : nullptr;
 }
 
-bool ClearHudTexture(ID3D12GraphicsCommandList* list, void* texture) {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    if (texture == nullptr || texture != g_redirectTexture || g_redirectHeap == nullptr) {
-        return false;
-    }
-    const FLOAT transparent[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    list->ClearRenderTargetView(g_redirectHeap->GetCPUDescriptorHandleForHeapStart(), transparent,
-                                0, nullptr);
-    return true;
-}
-
 void* TakeSplitSceneTexture(bool* fullScreenUi) {
     std::lock_guard<std::mutex> lock(g_mutex);
     *fullScreenUi = g_fullScreenUiPending;
@@ -938,28 +982,26 @@ void SplitOnPresent(IDXGISwapChain* swapChain) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_splitFramePending = g_splitDoneThisFrame;
     g_splitDoneThisFrame = false;
-    g_fullScreenUiPending = g_uiBindsThisFrame >= 2;
+    {
+        // Diagnostic (bounded): Presents the old per-Present count would
+        // have called full-screen UI while the per-list rule did not.
+        static unsigned differ = 0, frames = 0;
+        static std::atomic<int> logged{0};
+        differ += (g_uiBindsThisFrame >= 2) != g_fullScreenUiThisFrame ? 1u : 0u;
+        if (++frames == 600) {
+            if (differ != 0 && fmvr::log::CountCall(logged) < 20) {
+                GVR_INFO("hud split: %u of 600 frames had 2+ UI binds across lists only", differ);
+            }
+            differ = frames = 0;
+        }
+    }
+    g_fullScreenUiPending = g_fullScreenUiThisFrame;
+    g_fullScreenUiThisFrame = false;
     g_uiBindsThisFrame = 0;
     g_hudFramePending = g_hudDoneThisFrame;
     g_hudDoneThisFrame = false;
-    if (g_redirectFramePending) g_redirectNeedsClear = true;  // never taken: start clean
     g_redirectFramePending = g_redirectUsedThisFrame;
     g_redirectUsedThisFrame = false;
-    {
-        static unsigned lastBinds = 0;
-        static SIZE_T lastSum = 0;
-        static std::atomic<int> logged{0};
-        if (g_redirectBinds != 0 && (g_redirectBinds != lastBinds || g_redirectViewSum != lastSum) &&
-            fmvr::log::CountCall(logged) < 80) {
-            GVR_INFO("hud split: %u redirected binds this frame (views 0x%llx; previous %u)",
-                     g_redirectBinds, static_cast<unsigned long long>(g_redirectViewSum),
-                     lastBinds);
-        }
-        lastBinds = g_redirectBinds;
-        lastSum = g_redirectViewSum;
-        g_redirectBinds = 0;
-        g_redirectViewSum = 0;
-    }
     g_redirectWanted.store(wanted);
     // Off: the 3-target pass's RGBA8 target turned out not to hold the race
     // HUD (2026-12-13, xrsim: the HUD stayed in the picture and the layer

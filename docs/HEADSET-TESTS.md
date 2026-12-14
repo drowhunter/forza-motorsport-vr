@@ -138,5 +138,6 @@ been reset to 0.
    top and bottom instead, and does it bother you? (VR menu > Settings >
    "Centre the view vertically" turns it off to compare.)
 3. OFXR AER: does the HUD still flicker or dim (the speedometer dial's
-   see-through backing going lighter or darker)? About how often? Please
-   send forzavr.log right after the race either way.
+   see-through backing going lighter or darker)? It should be gone. Does
+   the whole HUD ever blink off? Please send forzavr.log right after the
+   race either way.

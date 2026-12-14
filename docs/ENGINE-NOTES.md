@@ -337,11 +337,14 @@ the probes (Ctrl+F12, `tools/automation/probes.sh`) and xrsim dumps.
   usage is RENDER_TARGET_OUTPUT only, 0x20), copies into the backbuffer
   (none). The backbuffer's last draw is not followed by any HUD draw: the
   HUD reaches the backbuffer inside that draw's source.
-- 2026-12-14, xrsim (OFXR AER, standing and driving): in about 1 of
-  150-300 sampled frames the HUD texture's translucent backings (dial,
-  minimap) carry more colour (+4/255 after encoding) with the same alpha;
-  opaque text is unchanged. Cause not found (not a missing clear: still
-  there with the reader-side clear, DECISIONS 37).
+- 2026-12-14, xrsim (OFXR AER), per-Present counts of redirected binds:
+  one HUD pass is 29 binds / 59 draws, recorded in a single command list.
+  Between two Presents the game records 2 passes (58 binds) about a third
+  of the time, 1 pass or almost none (2-4 binds) otherwise: HUD recording
+  is not aligned with Present. A per-Present clear therefore sometimes let
+  two passes accumulate; translucent backings then show +4/255 colour with
+  the same alpha (about 1 frame in 170). Cleared per list recording
+  instead: 0 in 450.
 - Unexplained: probe 1 (skip all draws to full-size RGBA16F targets) left
   the HUD in place, also with per-list probe state. Probes 13-15 key on the
   copied view instead and are consistent.

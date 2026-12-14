@@ -229,11 +229,13 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     fixed in the world. Supersedes nothing; 33 stays as a manual override
     but its premise (near 0.3) was wrong: the depth's near plane is 0.1.
 
-37. **The redirected race HUD texture is cleared by its reader**, on the
-    game's queue right after the panel took it (or, on frames that do not
-    show it, on its own submission), and at a game bind only after creation
-    or when a frame's HUD was never taken. Before, it was cleared at the
-    game's first bind per Present, which assumes the game never records the
-    next frame's HUD before this frame's Present. It did not remove the rare
-    bright dial-backing frame (STATUS, open issues), so that has another
-    cause; kept because it removes the assumption.
+37. **The redirected race HUD texture is cleared at the first redirected
+    bind of each command list recording** (a hooked Reset starts a new
+    one), in the game's own list. Forza records the HUD pass out of step
+    with Present, so the earlier once-per-Present clear sometimes let two
+    passes land on one texture (the dial "dimming"). Rejected on the way
+    (2026-12-14): clearing from the reader after the panel took the
+    texture: the bright frames stayed (its clear is not ordered with the
+    game's next HUD pass), and it could wipe a pass that ran first.
+    The full-screen-UI test (two UI binds of the backbuffer) is counted
+    per command list as well.

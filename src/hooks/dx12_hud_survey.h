@@ -1,7 +1,6 @@
 #pragma once
 
 struct ID3D12Device;
-struct ID3D12GraphicsCommandList;
 struct IDXGISwapChain;
 
 namespace fmvr::hooks12 {
@@ -40,12 +39,6 @@ void* TakeSplitSceneTexture(bool* fullScreenUi);
 // alpha; RENDER_TARGET state, leave it there), or null. The backbuffer then
 // holds the scene alone. Call once per Present, after HudSurveyOnPresent.
 void* TakeHudTexture();
-
-// Records a clear of the texture TakeHudTexture returned into `list`, which
-// the caller executes on the game's queue after it has read the texture.
-// Every taken texture must be cleared once: the next frame's HUD is drawn
-// over it otherwise. False (nothing recorded) for any other texture.
-bool ClearHudTexture(ID3D12GraphicsCommandList* list, void* texture);
 
 // Developer: next draw-skipping probe (see dx12_hud_survey.cpp).
 void CycleHudProbe();

@@ -7,7 +7,10 @@ importing the skill's `camfind` modules directly.
   refocuses the game once and refuses (exit 1) if the game is still not
   in front, so keys never land in another program.
 - `race.sh ["<ini lines>"]` - launch the current build (via `trial.sh`),
-  wait for the display start, drive to a standing start, screenshot.
+  wait for the first Present, drive to a standing start, screenshot. Some
+  launches (often right after killing the game) take 10+ minutes before the
+  first Present; keys sent earlier ended up in Private Multiplayer once.
+  Always look at the final screenshot.
 - `probes.sh FIRST LAST` - in a race with `dev_keys = 1`: step the HUD draw
   probe (Ctrl+F12) through FIRST..LAST with a screenshot each
   (`build/camfind/shots/probeN.png`), then back to 0. Probe meanings:
