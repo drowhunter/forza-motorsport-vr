@@ -21,6 +21,7 @@ _Last updated: 2026-12-13 (headset run 8: HUD panel, seat buttons, loading scree
 | Streamline (DLSS) guides for AFW | Wrapped; depth and motion vectors captured with DLSS on | [S] log |
 | PDAFWPlugin.dll | Copied to the game folder (`THIRD_PARTY\PureDarkAFW`, same file as GridVR's); AFW checkbox needs DLSS on | [S] file; [H] pending |
 | AFW camera base matrix | Not wired for Forza | - |
+| OFXR AER frame generation | `frame_generation = ofxr_aer` (VR menu: Frame generation > OFXR AER, then restart). Loads the private OFXR-Bridge 0.4.0 layer from `CodiesVR_OFXR` beside `dxgi.dll` (installed in the game folder), process-local, never the tray's. xrsim race: source 60 fps, fresh pairs 30 fps, provider ready, 0 errors; eyes correct at yaw 0 and 20; HUD panel layer kept; pause goes to the virtual screen and back | [S] xrsim; [H] pending |
 | Render size for the headset | **Virtual window** (DECISIONS 19): the game is told its window and display are the render size (window queries, WM_SIZE, current display mode, DXGI mode list); it chooses that size itself at start-up and renders the headset's shape (xrsim: 3920x2880, 108.1 x 90.7 degrees, eye dump correct). The real window stays `window_size` wide. Size fixed per session: changes in the overlay dropdown (DECISIONS 22) apply at the next start | [S] xrsim; [H] pending |
 | HUD split | **Works in xrsim.** In an immersive race the game's race HUD draws (copied views of its full-size RGBA16F target) go to a texture of the mod's; the eyes get the scene without HUD, the HUD panel (mode 1) gets the HUD with its real alpha, mode 2 hides it. Menus and pause keep the old path (virtual screen). Panel defaults 0.64 m away, 1.34 m wide, 0.06 m up (the user's run-8 values). ENGINE-NOTES "Race HUD" | [S] xrsim eye and layer dumps; [H] run 8: panel, sliders, hidden mode, pause all OK |
 | Seat buttons and hotkeys | Settings tab: Forward/Back, Up/Down, Right/Left, 1 cm a step, repeat while held; Hotkeys tab: Ctrl+Up/Down, Ctrl+Right/Left, Alt+Up/Down (modifier keys only with the game in front) | [H] run 8: buttons and hotkeys move the view; the game ignores the hotkeys |
@@ -84,5 +85,6 @@ the mod has set the game to windowed with motion blur off
 
 ## Next
 
-1. [H] Longer race (30 min+) to confirm the frame rate holds.
-2. Installer (Phase G).
+1. [H] Headset run 9 (HEADSET-TESTS round 5): OFXR AER.
+2. [H] Longer race (30 min+) to confirm the frame rate holds.
+3. Installer (Phase G): ship `CodiesVR_OFXR` (OFXR-Bridge files + `support/ofxr/ofxr_explicit.json`).

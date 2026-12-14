@@ -4,7 +4,7 @@
 
 namespace fmvr::vr12 {
 
-// User-adjustable settings for the GRID Legends (D3D12) build. Edited live
+// User-adjustable settings for ForzaMotorsportVR. Edited live
 // from the in-game overlay (ui/overlay12.h) and read from the render and
 // present threads, hence the atomics. Stored in forzavr.ini next to the DLL.
 struct Settings {
@@ -133,12 +133,25 @@ struct Settings {
     std::atomic<float> headsetFovV{0.0f};
     // 0: alternate-eye stereo. 1: one centre view per frame shown to both eyes.
     std::atomic<int> renderMode{0};
-    // Experimental OptiScaler/PureDark AFW, GRID Legends only. Opt-in.
+    // Frame generation, one of FrameGeneration below. Saved as
+    // frame_generation = off | afw | ofxr_aer. AFW (PureDark) needs DLSS on and
+    // can change while playing; OFXR AER picks the OpenXR layer at
+    // xrCreateInstance, so entering or leaving it takes a game restart.
+    std::atomic<int> frameGeneration{0};
+    // Derived from frameGeneration (SetFrameGeneration). afwEnabled is the
+    // live AFW switch, which the head tracker also clears when AFW fails.
     std::atomic<bool> afwEnabled{false};
     // What the AFW plugin makes the other eye from. 1: this frame's rendered
     // eye only (cross-eye warp). 2: that eye's own previous frame only.
     // 3: both (the plugin's default).
     std::atomic<int> afwMode{3};
+    // OFXR AER was selected when this process started: the private layer is
+    // loaded and the head tracker submits fresh left/right pairs. Startup-only.
+    std::atomic<bool> ofxrEnabled{false};
+    std::atomic<bool> ofxrDiagnostics{false};
+    // AER generator settings written to the private OFXR profile at start.
+    std::atomic<int> ofxrBackend{0};  // 0 FidelityFX, 1 NVIDIA optical flow
+    std::atomic<int> ofxrScale{2};    // flow input scale: 0 100%, 1 75%, 2 50%, 3 25%
 
     // The game's HUD on track. 0: left where the game draws it, in the corners
     // of the view. 1: lifted out of the picture and shown on a panel fixed in
@@ -150,6 +163,17 @@ struct Settings {
     std::atomic<float> hudWidth{1.34f};    // metres
     std::atomic<float> hudHeight{0.06f};   // metres above the recentre origin
 };
+
+enum FrameGeneration : int { kFrameGenOff = 0, kFrameGenAfw = 1, kFrameGenOfxrAer = 2 };
+
+// "off", "afw" or "ofxr_aer"; nullptr for anything else.
+const char* FrameGenerationName(int mode);
+// AFW needs PureDark's plugin and this game (Forza Motorsport, DLSS guides).
+bool AfwSupportedGame();
+// Selects a frame-generation mode from the overlay or a settings file. AFW on
+// another game falls back to off. afwEnabled follows at once unless this
+// process started in OFXR AER mode (AFW and AER never run together).
+void SetFrameGeneration(int mode);
 
 Settings& GetSettings();
 void LoadSettings();

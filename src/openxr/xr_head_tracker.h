@@ -1,6 +1,7 @@
 #pragma once
 
 #include <openxr/openxr.h>
+#include <cstdint>
 
 struct ID3D12Device;
 struct ID3D12CommandQueue;
@@ -16,7 +17,7 @@ namespace fmvr::xr12 {
 // thread creates it and handles its events; the frame loop runs from the
 // game's Present (OnPresent), which also paces the game to the headset.
 //
-// Two ways of showing the game, chosen by SetImmersive:
+// Presentation paths, chosen by SetImmersive and render settings:
 //
 // - Virtual screen (menus): each frame is copied to a quad floating in front
 //   of the recentred head position. The game's camera is not touched.
@@ -30,6 +31,11 @@ namespace fmvr::xr12 {
 // - Immersive, mono (render_mode = 1): every frame is rendered once from
 //   between the eyes, wide enough for both, and shown to both eyes. No stereo
 //   depth, but full frame rate and no alternate-eye shimmer.
+// - OFXR AER (frame_generation = ofxr_aer, alternate-eye only): retain an
+//   open XR frame across fresh L/R game renders and submit only complete
+//   pairs, with each eye's actual render pose/FOV. The private OFXR-Bridge
+//   0.4 layer's AER frame generation shows both eyes at one moment. Menus and
+//   center guidance bypass generation. AFW is off in this mode.
 //
 // Start is cheap and returns immediately; failures end up in forzavr.log.
 // If no headset is available it keeps retrying, so the headset can be
@@ -93,6 +99,13 @@ struct Stats {
     bool sessionRunning = false;
     bool immersive = false;
     bool mono = false;
+    const char* ofxrStatus = "off";
+    bool ofxrPairing = false;
+    bool ofxrReady = false;  // provider status, not a generated-frame count
+    bool ofxrPending = false;
+    std::uint64_t ofxrPairs = 0;
+    std::uint64_t ofxrResets = 0;
+    float pairMs = 0.0f;
     unsigned width = 0;   // the game's backbuffer
     unsigned height = 0;
     float frameMs = 0.0f;       // Present to Present

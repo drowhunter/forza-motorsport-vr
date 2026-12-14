@@ -154,3 +154,15 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     patched. The panel swapchain is RGBA8 whatever the HUD texture's
     format. Menus and pause keep the earlier path. Rejected: the 3-target
     RGBA8 UI layer (not the HUD, decision kept off by `kUiLayerSplit`).
+
+28. **Frame generation is one setting: off, AFW or OFXR AER**
+    (`frame_generation`; old `afw_enabled` / `ofxr_enabled` lines still
+    load). OFXR AER uses tig3rmast3r's OFXR-Bridge 0.4.x (GPL-3.0) as a
+    private explicit OpenXR layer from `CodiesVR_OFXR` beside the mod,
+    loaded only in this process (XR_API_LAYER_PATH and
+    OFXR_BRIDGE_PROFILE_DIR set around xrCreateInstance; the tray's
+    implicit layer is suppressed). The head tracker submits only complete
+    fresh left/right pairs with each eye's own pose and FOV; menus bypass
+    generation; AFW is off in this mode. The layer is picked at instance
+    creation, so switching needs a restart. The bridge's binaries are not
+    committed (only `THIRD_PARTY/OFXR-Bridge/README.txt`).

@@ -347,3 +347,12 @@ The next race's main view (vertical FOV 72, the cockpit) is created and
 rendered while the loading screen shows: in xrsim live from 1.5 s after
 creation for ~4 s; run 7 (user) a 0.6 s and a 0.3 s blip. The cockpit
 test passes during it. Fixed by requiring a view to be 6 s old.
+
+## OFXR AER, 2026-12-14 (xrsim)
+
+OFXR-Bridge build 1185 loads from `CodiesVR_OFXR` as an explicit layer in
+front of xrsim. In menus the provider reports bypass. In a Free Play race
+at 4608x3696, alternate-eye: game source 60 fps, fresh pairs 30 fps,
+provider ready=1, errors 0, frames ended 30/s with a projection layer and
+the HUD quad. Pause switches to the virtual-screen quad and back without
+resets. [S] log + xrsim dumps; how generated frames look is [H].

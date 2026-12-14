@@ -22,4 +22,8 @@ forzavr.local.ini
 # shipped in the ForzaMotorsportVR ZIP, not committed. Only our notice is tracked.
 /THIRD_PARTY/PureDarkAFW/*
 !/THIRD_PARTY/PureDarkAFW/README.txt
+# OFXR-Bridge's release files (its ofxr folder and licence): copied in locally,
+# not committed. Only our notice is tracked.
+/THIRD_PARTY/OFXR-Bridge/*
+!/THIRD_PARTY/OFXR-Bridge/README.txt
 *.bak

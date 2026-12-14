@@ -28,6 +28,25 @@ Settings& GetSettings() {
     return settings;
 }
 
+const char* FrameGenerationName(int mode) {
+    switch (mode) {
+        case kFrameGenOff: return "off";
+        case kFrameGenAfw: return "afw";
+        case kFrameGenOfxrAer: return "ofxr_aer";
+    }
+    return nullptr;
+}
+
+bool AfwSupportedGame() { return CurrentGame().steamAppId == 2440510; }
+
+void SetFrameGeneration(int mode) {
+    Settings& s = GetSettings();
+    if (FrameGenerationName(mode) == nullptr) mode = kFrameGenOff;
+    if (mode == kFrameGenAfw && !AfwSupportedGame()) mode = kFrameGenOff;
+    s.frameGeneration.store(mode);
+    s.afwEnabled.store(mode == kFrameGenAfw && !s.ofxrEnabled.load());
+}
+
 void LoadSettings() {
     Settings& s = GetSettings();
     const Entry entries[] = {{"units_per_metre", &s.unitsPerMetre, 0.1f, 10.0f},
@@ -49,6 +68,8 @@ void LoadSettings() {
         return;  // first run: defaults
     }
     bool sawMixedReality = false;
+    int frameGeneration = -1;      // from frame_generation
+    int legacyFrameGeneration = -1;  // from afw_enabled / ofxr_enabled
     bool currentShortcuts = false;
     bool currentMenuShortcut = false;
     char line[128];
@@ -58,10 +79,67 @@ void LoadSettings() {
             s.backgroundColour.store(colour & 0xFFFFFF);
             continue;
         }
-        char key[64];
+        char key[64]{};
+        char word[32]{};
+        if (sscanf_s(line, " frame_generation = %31[A-Za-z_]", word,
+                     static_cast<unsigned>(sizeof(word))) == 1) {
+            int mode = -1;
+            for (int candidate = kFrameGenOff; candidate <= kFrameGenOfxrAer; ++candidate) {
+                if (std::strcmp(word, FrameGenerationName(candidate)) == 0) mode = candidate;
+            }
+            if (mode < 0) {
+                GVR_WARN("invalid frame_generation '%s': expected off, afw or ofxr_aer", word);
+            } else {
+                frameGeneration = mode;
+            }
+            continue;
+        }
         float value = 0.0f;
         if (sscanf_s(line, " %63[^= ] = %f", key, static_cast<unsigned>(sizeof(key)), &value) != 2) {
+            if (std::strncmp(key, "ofxr_", 5) == 0) {
+                GVR_WARN("malformed OFXR setting: %s", key);
+            }
             continue;
+        }
+        if (std::strncmp(key, "ofxr_", 5) == 0) {
+            char trailing = 0;
+            if (sscanf_s(line, " %63[^= ] = %f %c", key, static_cast<unsigned>(sizeof(key)),
+                         &value, &trailing, 1u) == 3 && trailing != '#' && trailing != ';') {
+                GVR_WARN("invalid OFXR setting value: %s", key);
+                continue;
+            }
+        }
+        const struct {
+            const char* name;
+            std::atomic<int>* value;
+            int maximum;
+        } ofxrOptions[] = {{"ofxr_backend", &s.ofxrBackend, 1},
+                           {"ofxr_scale", &s.ofxrScale, 3}};
+        // Before frame_generation: ofxr_enabled (V438 test builds) and afw_enabled.
+        if (std::strcmp(key, "ofxr_enabled") == 0) {
+            if (value == 1.0f) {
+                legacyFrameGeneration = kFrameGenOfxrAer;
+            } else if (value != 0.0f) {
+                GVR_WARN("invalid ofxr_enabled: expected 0 or 1; ignored");
+            }
+        }
+        if (std::strcmp(key, "ofxr_diagnostics") == 0) {
+            if (value == 0.0f || value == 1.0f) {
+                s.ofxrDiagnostics.store(value == 1.0f);
+            } else {
+                GVR_WARN("invalid ofxr_diagnostics: expected 0 or 1; keeping prior value");
+            }
+        }
+        for (const auto& option : ofxrOptions) {
+            if (std::strcmp(key, option.name) == 0) {
+                if (std::isfinite(value) && value >= 0 && value <= option.maximum &&
+                    std::floor(value) == value) {
+                    option.value->store(static_cast<int>(value));
+                } else {
+                    GVR_WARN("invalid %s: expected integer 0..%d; keeping prior value",
+                             key, option.maximum);
+                }
+            }
         }
         for (const Entry& entry : entries) {
             if (std::strcmp(key, entry.key) == 0) {
@@ -77,10 +155,12 @@ void LoadSettings() {
         if (std::strcmp(key, "render_mode") == 0) {
             s.renderMode.store(value != 0.0f ? 1 : 0);
         }
-        if (CurrentGame().steamAppId == 2440510 && std::isfinite(value)) {
-            if (std::strcmp(key, "afw_enabled") == 0) s.afwEnabled.store(value != 0.0f);
-            if (std::strcmp(key, "afw_mode") == 0)
-                s.afwMode.store(std::clamp(static_cast<int>(value), 1, 3));
+        if (std::strcmp(key, "afw_enabled") == 0 && std::isfinite(value) && value != 0.0f &&
+            legacyFrameGeneration < 0) {
+            legacyFrameGeneration = kFrameGenAfw;
+        }
+        if (std::strcmp(key, "afw_mode") == 0 && std::isfinite(value)) {
+            s.afwMode.store(std::clamp(static_cast<int>(value), 1, 3));
         }
         if (std::strcmp(key, "shortcut_version") == 0) currentShortcuts = value >= 1;
         if (std::strcmp(key, "menu_shortcut_version") == 0) currentMenuShortcut = value >= 1;
@@ -192,6 +272,11 @@ void LoadSettings() {
         }
     }
     std::fclose(file);
+    const int mode = frameGeneration >= 0 ? frameGeneration
+                     : legacyFrameGeneration >= 0 ? legacyFrameGeneration : kFrameGenOff;
+    // The OpenXR layer is chosen once, at instance creation, from this value.
+    s.ofxrEnabled.store(mode == kFrameGenOfxrAer);
+    SetFrameGeneration(mode);
     if (!currentMenuShortcut && s.keyMenu.load() == VK_INSERT) {
         s.keyMenu.store(VK_F10);
         GVR_INFO("settings: migrated the default menu shortcut from Insert to F10");
@@ -235,10 +320,14 @@ bool SaveSettings() {
     std::fprintf(file, "menu_scale = %.3f\n", s.menuScale.load());
     std::fprintf(file, "render_size = %d\n", s.renderSize.load());
     std::fprintf(file, "render_mode = %d\n", s.renderMode.load());
-    if (CurrentGame().steamAppId == 2440510) {
-        std::fprintf(file, "afw_enabled = %d\n", s.afwEnabled.load() ? 1 : 0);
-        std::fprintf(file, "afw_mode = %d\n", s.afwMode.load());
+    {
+        const char* mode = FrameGenerationName(s.frameGeneration.load());
+        std::fprintf(file, "frame_generation = %s\n", mode ? mode : "off");
     }
+    std::fprintf(file, "afw_mode = %d\n", s.afwMode.load());
+    std::fprintf(file, "ofxr_diagnostics = %d\n", s.ofxrDiagnostics.load() ? 1 : 0);
+    std::fprintf(file, "ofxr_backend = %d\n", s.ofxrBackend.load());
+    std::fprintf(file, "ofxr_scale = %d\n", s.ofxrScale.load());
     std::fprintf(file, "mirror_desktop = %d\n", s.mirrorDesktop.load() ? 1 : 0);
     std::fprintf(file, "run_unfocused = %d\n", s.runUnfocused.load() ? 1 : 0);
     std::fprintf(file, "window_size = %d\n", s.windowSize.load());

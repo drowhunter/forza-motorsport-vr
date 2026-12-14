@@ -101,3 +101,18 @@ with `log = 1` in forzavr.ini, set for these tests).
 Answers (2026-12-13, run 8): 1 yes so far; 2 no (not head locked);
 3 yes; 4 yes, and the game ignores the hotkeys; 5 yes; 6 yes, values 0.64 m distance, 1.34 m width,
 0.06 m height (now the defaults); 7 yes.
+
+## Round 5 (2026-12-14, OFXR AER)
+
+VR menu: Frame generation > OFXR AER, then restart the game. Turn off the
+runtime's motion smoothing.
+
+1. In a race: does the picture look smooth when you turn your head and
+   when the car moves fast? Any doubled edges or wobble, and where
+   (windscreen, mirrors, HUD panel)?
+2. Is the stereo depth still right (no eye strain, cockpit at the right
+   distance)?
+3. Pause and menus: still a steady flat screen?
+4. Compared with Frame generation off: smoother, the same, or worse?
+
+Afterwards, please send `forzavr.log` from the game folder.

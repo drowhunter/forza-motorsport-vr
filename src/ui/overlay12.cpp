@@ -1002,6 +1002,14 @@ void DrawStats(const xr12::Stats& stats, const ImVec2& display) {
         ImGui::Text("%s", !stats.immersive ? "screen" : stats.mono ? "mono" : "alternate eye");
         ImGui::Text("game+GPU %.1f ms   headset wait %.1f ms   copy+submit %.1f ms", stats.gameMs,
                     stats.waitMs, stats.submitMs);
+        if (stats.ofxrPairing) {
+            ImGui::Text("OFXR pairs: %.1f fps (%llu submitted, %llu resets)",
+                        stats.pairMs > 0 ? 1000.0f / stats.pairMs : 0.0f,
+                        static_cast<unsigned long long>(stats.ofxrPairs),
+                        static_cast<unsigned long long>(stats.ofxrResets));
+            ImGui::Text("Provider: %s (generated fps not measured)",
+                        stats.ofxrReady ? "ready" : stats.ofxrPending ? "pending" : "bypassed/priming");
+        }
     } else {
         ImGui::TextUnformatted("headset not active");
     }
@@ -1635,52 +1643,94 @@ void DrawSettingsTab(const xr12::Stats& stats) {
     }
     ImGui::Separator();
 
-    if (vr12::CurrentGame().steamAppId == 2440510) {
-        const bool pluginAvailable = xr12::AfwPlugin::Available();
-        // Depth and motion come from the game's own DLSS, through
-        // Streamline (integrations/streamline_guides.cpp).
-        const bool guidesAvailable = guides::Hooked();
-        const bool afwAvailable = guidesAvailable && pluginAvailable;
-        bool afw = settings.afwEnabled.load();
-        if (!afwAvailable) {
-            afw = false;
-            settings.afwEnabled.store(false);
-        }
-        ImGui::BeginDisabled(!afwAvailable);
-        if (ImGui::Checkbox("AFW (PureDark)", &afw))
-            settings.afwEnabled.store(afw);
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) || ImGui::IsItemFocused()) {
-            ImGui::BeginTooltip();
-            if (!pluginAvailable) {
-                ImGui::TextUnformatted("PDAFWPlugin.dll is missing. Put it in THIRD_PARTY\\PureDarkAFW\n"
-                    "or beside the game's executable (from PureDark's AFW release).");
+    // Frame generation: off, PureDark AFW or OFXR AER. AFW fills the stale
+    // eye itself; OFXR AER needs plain alternate eyes, so only one runs.
+    // OFXR picks its OpenXR layer at start, hence the restart.
+    const bool afwGame = vr12::AfwSupportedGame();
+    const bool pluginAvailable = afwGame && xr12::AfwPlugin::Available();
+    // Depth and motion come from the game's own DLSS, through Streamline
+    // (integrations/streamline_guides.cpp).
+    const bool guidesAvailable = guides::Hooked();
+    const bool afwAvailable = afwGame && guidesAvailable && pluginAvailable;
+    const int startedMode = settings.ofxrEnabled.load() ? vr12::kFrameGenOfxrAer : -1;
+    int frameGeneration = settings.frameGeneration.load();
+    const char* frameGenerations[] = {"Off", "AFW (PureDark)", "OFXR AER (next start)"};
+    if (ImGui::BeginCombo("Frame generation", frameGenerations[frameGeneration])) {
+        for (int mode = vr12::kFrameGenOff; mode <= vr12::kFrameGenOfxrAer; ++mode) {
+            if (mode == vr12::kFrameGenAfw && !afwGame) continue;
+            ImGui::BeginDisabled(mode == vr12::kFrameGenAfw && !afwAvailable);
+            if (ImGui::Selectable(frameGenerations[mode], mode == frameGeneration) &&
+                mode != frameGeneration) {
+                const bool restartNeeded = (mode == vr12::kFrameGenOfxrAer) !=
+                                           (startedMode == vr12::kFrameGenOfxrAer);
+                vr12::SetFrameGeneration(mode);
+                frameGeneration = settings.frameGeneration.load();
+                if (vr12::SaveSettings() && restartNeeded) restart::Prompt("Frame generation");
             }
-            ImGui::Text("Depth and motion: %s", guides::SourceText());
-            ImGui::TextUnformatted("Requires DLSS on in the game's video options (NVIDIA),\n"
-                "PDAFWPlugin.dll, alternate-eye rendering, a head-tracked cockpit\n"
-                "and HUD mode Panel or Hidden.\n"
-                "Windscreen/glass and temporal artifacts remain possible.");
-            ImGui::EndTooltip();
-        }
-        if (afw) {
-            // Which frames the plugin makes the other eye from (afw_mode).
-            int mode = settings.afwMode.load();
-            ImGui::TextUnformatted("AFW source:");
-            ImGui::SameLine();
-            if (ImGui::RadioButton("Other eye", mode == 1)) mode = 1;
-            ImGui::SameLine();
-            if (ImGui::RadioButton("Previous frame", mode == 2)) mode = 2;
-            ImGui::SameLine();
-            if (ImGui::RadioButton("Combined", mode == 3)) mode = 3;
-            if (mode != settings.afwMode.load()) {
-                settings.afwMode.store(mode);
-                vr12::SaveSettings();
+            ImGui::EndDisabled();
+            if (mode == vr12::kFrameGenAfw &&
+                (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) || ImGui::IsItemFocused())) {
+                ImGui::BeginTooltip();
+                if (!pluginAvailable) {
+                    ImGui::TextUnformatted("PDAFWPlugin.dll is missing. Put it in THIRD_PARTY\\PureDarkAFW\n"
+                        "or beside the game's executable (from PureDark's AFW release).");
+                }
+                ImGui::Text("Depth and motion: %s", guides::SourceText());
+                ImGui::TextUnformatted("Requires DLSS on in the game's video options (NVIDIA),\n"
+                    "PDAFWPlugin.dll, alternate-eye rendering, a head-tracked cockpit\n"
+                    "and HUD mode Panel or Hidden.\n"
+                    "Windscreen/glass and temporal artifacts remain possible.");
+                ImGui::EndTooltip();
             }
-            ImGui::TextWrapped("AFW: %s", xr12::AfwStatus());
         }
-        ImGui::Separator();
+        ImGui::EndCombo();
     }
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+        ImGui::SetTooltip("Off: plain alternate eyes.\n"
+                          "AFW: PureDark's warp fills the other eye every frame.\n"
+                          "OFXR AER: OFXR-Bridge 0.4 builds both eyes at one moment from\n"
+                          "left/right pairs, colour only. Needs the CodiesVR_OFXR payload\n"
+                          "and a game restart. Turn the runtime's motion smoothing and the\n"
+                          "game's own DLSS frame generation off.");
+    }
+    if (frameGeneration == vr12::kFrameGenAfw && settings.afwEnabled.load()) {
+        // Which frames the plugin makes the other eye from (afw_mode).
+        int mode = settings.afwMode.load();
+        ImGui::TextUnformatted("AFW source:");
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Other eye", mode == 1)) mode = 1;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Previous frame", mode == 2)) mode = 2;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Combined", mode == 3)) mode = 3;
+        if (mode != settings.afwMode.load()) {
+            settings.afwMode.store(mode);
+            vr12::SaveSettings();
+        }
+        ImGui::TextWrapped("AFW: %s", xr12::AfwStatus());
+    } else if (frameGeneration == vr12::kFrameGenAfw && startedMode == vr12::kFrameGenOfxrAer) {
+        ImGui::TextWrapped("AFW starts after the restart (OFXR AER is running).");
+    }
+    if (frameGeneration == vr12::kFrameGenOfxrAer || startedMode == vr12::kFrameGenOfxrAer) {
+        ImGui::TextWrapped("OFXR: %s", stats.ofxrStatus);
+    }
+    if (frameGeneration == vr12::kFrameGenOfxrAer) {
+        int backend = settings.ofxrBackend.load();
+        const char* backends[] = {"FidelityFX", "NVIDIA optical flow"};
+        if (ImGui::Combo("Optical-flow backend", &backend, backends, 2)) {
+            settings.ofxrBackend.store(backend);
+            if (vr12::SaveSettings()) restart::Prompt("OFXR backend");
+        }
+        int scale = settings.ofxrScale.load();
+        const char* scales[] = {"100%", "75%", "50%", "25%"};
+        if (ImGui::Combo("Optical-flow input scale", &scale, scales, 4)) {
+            settings.ofxrScale.store(scale);
+            if (vr12::SaveSettings()) restart::Prompt("OFXR input scale");
+        }
+        ImGui::TextWrapped("AER at 2X. Uses fresh left/right pairs; mono, game menus and center "
+                           "prompts bypass generation. Smoothness and latency need a headset test.");
+    }
+    ImGui::Separator();
 
     bool showStats = settings.showStats.load();
     if (ImGui::Checkbox("Show performance", &showStats)) {

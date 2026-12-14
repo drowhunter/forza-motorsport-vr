@@ -21,6 +21,8 @@
 #include "hooks/dx12_hud_survey.h"
 #include "openxr/hud_alpha_pass.h"
 #include "openxr/mono_view.h"
+#include "openxr/afr_pair.h"
+#include "openxr/ofxr_layer.h"
 #include "ui/overlay12.h"
 #include "integrations/upscaler_guides.h"
 #include "integrations/afw_inputs.h"
@@ -44,6 +46,8 @@ std::atomic<bool> g_stop{false};
 std::atomic<bool> g_recenterRequested{true};  // first tracked pose recentres
 // "Set centre": move the origin to the head but keep the heading.
 std::atomic<bool> g_recenterPositionRequested{false};
+std::atomic<std::uint64_t> g_geometryGeneration{1};
+std::uint64_t g_presentSerial = 0;  // guarded by g_poseMutex
 
 // What the game has been asked to render next, and what the frame now being
 // built was actually rendered with. Guarded by g_poseMutex.
@@ -68,6 +72,10 @@ struct EyeTarget {
     float farPlane = 0;
     float unitsPerMetre = 1;
     XrVector3f seat{};
+    std::uint64_t source = 0;
+    PairGeometry geometry;
+    float fovScale = 1.0f;
+    int renderMode = 0;
     ULONGLONG tick = 0;
 };
 std::mutex g_poseMutex;
@@ -196,12 +204,41 @@ struct Tracker {
     XrEnvironmentBlendMode blendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     bool running = false;
     bool lost = false;
+    bool restartRequired = false;
 
     // Frame loop.
     bool frameBegun = false;
     XrFrameState frameState{XR_TYPE_FRAME_STATE};
     int nextEye = 0;
     bool wasMono = false;
+    OfxrLayer ofxr;
+    AfrPair pair;
+    bool pairMode = false;
+    std::uint64_t pairSubmissions = 0;
+    std::uint64_t pairResets = 0;
+    double lastPairSubmit = 0;
+    float pairMs = 0;
+    bool diagnosticsAttempted = false;
+    bool diagnosticsActive = false;
+    double diagnosticsStart = 0;
+    double diagnosticsLastLog = 0;
+    double diagnosticsLastEntry = 0;
+    double diagnosticsLastExit = 0;
+    double diagnosticsGame = 0;
+    double diagnosticsSubmit = 0;
+    double diagnosticsWait = 0;
+    double diagnosticsWorst = 0;
+    unsigned diagnosticsSources = 0;
+    std::uint64_t diagnosticsPairs = 0;
+    std::uint64_t diagnosticsResets = 0;
+    bool diagnosticsRace = false;  // the 20-second race budget has started
+    // xrEndFrame accounting since the last diagnostic line, every mode.
+    std::uint64_t endFrames = 0;
+    std::uint64_t endFailures = 0;
+    std::uint64_t emptyEnds = 0;
+    std::uint64_t notRendered = 0;
+    std::uint64_t quadLayers = 0;
+    std::uint64_t projectionLayers = 0;
 
     // Copies of the game's backbuffer: one per eye for the immersive view,
     // one for the virtual screen.
@@ -215,6 +252,9 @@ struct Tracker {
         DXGI_FORMAT backbufferFormat = DXGI_FORMAT_UNKNOWN;
         DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
         bool failed = false;
+        bool acquired = false;
+        bool waited = false;
+        uint32_t index = 0;
     };
     Chain chains[kChainCount];
     Microsoft::WRL::ComPtr<ID3D12Resource> optiOverlayInFlight;
@@ -253,7 +293,92 @@ struct Tracker {
     ID3D12Fence* fence = nullptr;
     HANDLE fenceEvent = nullptr;
     UINT64 fenceValue = 0;
+    bool gpuFailed = false;
+    std::vector<ID3D12Resource*> retainedReadbacks;
     int announced = -1;  // last mode logged: 0 screen, 1 immersive
+
+    // What the frames handed to xrEndFrame held since the last call.
+    void LogFrameEnds() {
+        GVR_INFO("frames ended: %llu (failed %llu), empty %llu, not rendered %llu; "
+                 "layers: projection %llu, quad %llu; mode %s",
+                 static_cast<unsigned long long>(endFrames),
+                 static_cast<unsigned long long>(endFailures),
+                 static_cast<unsigned long long>(emptyEnds),
+                 static_cast<unsigned long long>(notRendered),
+                 static_cast<unsigned long long>(projectionLayers),
+                 static_cast<unsigned long long>(quadLayers),
+                 announced == 1 ? "immersive" : announced == 0 ? "virtual screen" : "none yet");
+        endFrames = endFailures = emptyEnds = notRendered = quadLayers = projectionLayers = 0;
+    }
+
+    void StopDiagnostics() {
+        if (!diagnosticsActive) return;
+        if (ofxr.SetDiagnosticLogging(false)) {
+            diagnosticsActive = false;
+            GVR_INFO("OFXR: diagnostic capture stopped");
+        }
+    }
+
+    // OFXR's own flight log, and a line a second here, from the moment the
+    // layer is loaded: the menus are shown before any race, and a menu
+    // problem must leave evidence too. Capped at 3 minutes outside races;
+    // the first race restarts it with a 20-second budget. ofxr_diagnostics = 1
+    // keeps it on for the whole session.
+    static constexpr double kMenuCaptureMs = 180000;
+    static constexpr double kRaceCaptureMs = 20000;
+    void RecordDiagnostics(double entry, double submitted, double exit) {
+        if (!diagnosticsAttempted && ofxr.Loaded()) {
+            diagnosticsAttempted = true;
+            diagnosticsActive = ofxr.SetDiagnosticLogging(true);
+            diagnosticsStart = diagnosticsLastLog = entry;
+            diagnosticsLastEntry = 0;
+            diagnosticsPairs = pairSubmissions;
+            diagnosticsResets = pairResets;
+            GVR_INFO("OFXR: diagnostic capture %s at startup; backend %d",
+                     diagnosticsActive ? "started" : "failed", vr12::GetSettings().ofxrBackend.load());
+        }
+        if (diagnosticsActive && pairMode && !diagnosticsRace) {
+            diagnosticsRace = true;
+            diagnosticsStart = entry;
+            GVR_INFO("OFXR: first race; diagnostic capture continues for 20 seconds");
+        }
+        if (diagnosticsActive) {
+            if (diagnosticsLastEntry > 0) {
+                ++diagnosticsSources;
+                diagnosticsGame += entry - diagnosticsLastExit;
+                diagnosticsSubmit += submitted - entry;
+                diagnosticsWait += exit - submitted;
+                diagnosticsWorst = (std::max)(diagnosticsWorst, entry - diagnosticsLastEntry);
+            }
+            if (entry - diagnosticsLastLog >= 1000 && diagnosticsSources > 0) {
+                OfxrSnapshot snapshot;
+                const bool read = ofxr.Loaded() && ofxr.ReadSnapshot(&snapshot);
+                const double duration = entry - diagnosticsLastLog;
+                GVR_INFO("OFXR timing: source %.1f fps, pairs %.1f fps, worst %.1f ms; "
+                         "game %.1f, copy/end %.1f, wait/locate %.1f ms; resets +%llu; "
+                         "provider snapshot=%d ready=%u pending=%u bypass=%u errors=%u; pairing=%d",
+                         diagnosticsSources * 1000.0 / duration,
+                         (pairSubmissions - diagnosticsPairs) * 1000.0 / duration,
+                         diagnosticsWorst, diagnosticsGame / diagnosticsSources,
+                         diagnosticsSubmit / diagnosticsSources, diagnosticsWait / diagnosticsSources,
+                         static_cast<unsigned long long>(pairResets - diagnosticsResets),
+                         read, snapshot.ready, snapshot.pending, snapshot.bypass, snapshot.errors,
+                         pairMode);
+                LogFrameEnds();
+                diagnosticsLastLog = entry;
+                diagnosticsPairs = pairSubmissions;
+                diagnosticsResets = pairResets;
+                diagnosticsSources = 0;
+                diagnosticsGame = diagnosticsSubmit = diagnosticsWait = diagnosticsWorst = 0;
+            }
+            if (!vr12::GetSettings().ofxrDiagnostics.load() &&
+                entry - diagnosticsStart >= (diagnosticsRace ? kRaceCaptureMs : kMenuCaptureMs)) {
+                StopDiagnostics();
+            }
+        }
+        diagnosticsLastEntry = entry;
+        diagnosticsLastExit = exit;
+    }
 
     bool CreateInstance() {
         uint32_t count = 0;
@@ -278,7 +403,7 @@ struct Tracker {
         info.applicationInfo.apiVersion = XR_API_VERSION_1_0;
         info.enabledExtensionCount = 1;
         info.enabledExtensionNames = enabled;
-        XR_CHECK(XR_NULL_HANDLE, xrCreateInstance(&info, &instance));
+        XR_CHECK(XR_NULL_HANDLE, ofxr.CreateInstance(info, &instance));
 
         XrInstanceProperties properties{XR_TYPE_INSTANCE_PROPERTIES};
         if (XR_SUCCEEDED(xrGetInstanceProperties(instance, &properties))) {
@@ -347,12 +472,18 @@ struct Tracker {
                 GVR_INFO("head tracker: session state %d", static_cast<int>(changed.state));
                 switch (changed.state) {
                     case XR_SESSION_STATE_READY: {
+                        if (restartRequired || ofxr.ControlFailed()) {
+                            running = false;
+                            GVR_WARN("head tracker: session ready but VR requires a restart after failure");
+                            break;
+                        }
                         XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
                         begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                         running = XR_SUCCEEDED(xrBeginSession(session, &begin));
                         break;
                     }
                     case XR_SESSION_STATE_STOPPING:
+                        CancelFrame("session stopping");
                         xrEndSession(session);
                         running = false;
                         frameBegun = false;
@@ -376,9 +507,18 @@ struct Tracker {
     // Waits for the runtime, begins a frame and publishes the eye the game
     // should render its next frame for.
     void WaitAndBegin() {
+        if (frameBegun) {
+            GVR_ERROR("head tracker: refused a nested xrBeginFrame");
+            return;
+        }
         frameState = {XR_TYPE_FRAME_STATE};
-        if (XR_FAILED(xrWaitFrame(session, nullptr, &frameState)) ||
-            XR_FAILED(xrBeginFrame(session, nullptr))) {
+        const XrResult waited = xrWaitFrame(session, nullptr, &frameState);
+        const XrResult begun = XR_SUCCEEDED(waited) ? xrBeginFrame(session, nullptr) : waited;
+        if (XR_FAILED(waited) || XR_FAILED(begun)) {
+            char name[XR_MAX_RESULT_STRING_SIZE];
+            GVR_ERROR("head tracker: wait/begin failed: %s", ResultName(instance, begun, name));
+            InvalidatePose();
+            lost = true;
             return;
         }
         frameBegun = true;
@@ -389,9 +529,20 @@ struct Tracker {
         // normal until the headset is back.
         g_headsetActive.store(frameState.shouldRender == XR_TRUE);
         if (!frameState.shouldRender) {
+            InvalidatePose();
             return;
         }
+        if (!RefreshViews()) CancelFrame("tracking unavailable");
+    }
 
+    void InvalidatePose() {
+        g_headsetActive.store(false);
+        std::lock_guard<std::mutex> lock(g_poseMutex);
+        g_published.valid = false;
+        g_appliedPending = false;
+    }
+
+    bool RefreshViews() {
         XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};
         locate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
         locate.displayTime = frameState.predictedDisplayTime;
@@ -401,9 +552,13 @@ struct Tracker {
         uint32_t count = 0;
         const XrViewStateFlags needed =
             XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT;
-        if (XR_FAILED(xrLocateViews(session, &locate, &viewState, 2, &count, views)) || count != 2 ||
+        const XrResult result = xrLocateViews(session, &locate, &viewState, 2, &count, views);
+        if (XR_FAILED(result) || count != 2 ||
             (viewState.viewStateFlags & needed) != needed) {
-            return;
+            GVR_WARN("head tracker: no valid stereo tracking sample (%d, %u views)",
+                     static_cast<int>(result), count);
+            InvalidatePose();
+            return false;
         }
 
         // One symmetric frustum for both eyes, wide enough for either: the
@@ -435,8 +590,8 @@ struct Tracker {
         }
 
         const bool mono = vr12::GetSettings().renderMode.load() == 1;
-        const int eye = mono ? 0 : nextEye;
-        nextEye = mono ? 0 : nextEye ^ 1;
+        const int eye = mono ? 0 : pairMode ? pair.NextEye() : nextEye;
+        nextEye = mono ? 0 : eye ^ 1;
         const auto scaled = [fovScale](const XrFovf& native) {
             return XrFovf{std::atan(std::tan(native.angleLeft) * fovScale),
                           std::atan(std::tan(native.angleRight) * fovScale),
@@ -450,6 +605,7 @@ struct Tracker {
             Publish(eye, views[eye].pose, views[0].pose, views[1].pose, tanH, tanV,
                     scaled(views[eye].fov), scaled(views[eye ^ 1].fov), false);
         }
+        return true;
     }
 
     static void Publish(int eye, XrPosef raw, const XrPosef& left, const XrPosef& right,
@@ -518,27 +674,109 @@ struct Tracker {
         g_published.serial = ++serial;
         g_published.originGeneration = g_originGeneration;
         g_published.baseValid = false;
+        g_published.source = g_presentSerial + 1;
+        g_published.geometry.generation = g_geometryGeneration.load();
+        g_published.fovScale = vr12::GetSettings().fovScale.load();
+        g_published.renderMode = vr12::GetSettings().renderMode.load();
         g_published.tick = ::GetTickCount64();
     }
 
     bool EnsureCopyObjects() {
         if (list != nullptr) {
-            return true;
+            return fence != nullptr && fenceEvent != nullptr;
         }
+        const auto failed = [this]() {
+            if (rtvHeap != nullptr) rtvHeap->Release();
+            if (fenceEvent != nullptr) ::CloseHandle(fenceEvent);
+            if (fence != nullptr) fence->Release();
+            if (list != nullptr) list->Release();
+            if (allocator != nullptr) allocator->Release();
+            rtvHeap = nullptr;
+            fenceEvent = nullptr;
+            fence = nullptr;
+            list = nullptr;
+            allocator = nullptr;
+            return false;
+        };
         if (FAILED(g_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
                                                     IID_PPV_ARGS(&allocator))) ||
             FAILED(g_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr,
                                                IID_PPV_ARGS(&list))) ||
             FAILED(g_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) {
             GVR_ERROR("head tracker: could not create the D3D12 copy objects");
-            return false;
+            return failed();
         }
-        list->Close();
+        if (FAILED(list->Close())) {
+            GVR_ERROR("head tracker: could not close initial GPU copy list");
+            return failed();
+        }
         fenceEvent = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (fenceEvent == nullptr) {
+            GVR_ERROR("head tracker: could not create GPU fence event");
+            return failed();
+        }
         D3D12_DESCRIPTOR_HEAP_DESC rtvDesc{};
         rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         rtvDesc.NumDescriptors = 1;
-        g_device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&rtvHeap));
+        if (FAILED(g_device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&rtvHeap)))) {
+            GVR_ERROR("head tracker: could not create the copy RTV heap");
+            return failed();
+        }
+        return true;
+    }
+
+    bool WaitGpu() {
+        if (gpuFailed) return false;
+        if (fence == nullptr) return true;
+        const UINT64 completed = fence->GetCompletedValue();
+        if (completed == UINT64_MAX) {
+            GVR_ERROR("head tracker: D3D12 device removed; retaining resources, VR disabled");
+            gpuFailed = true;
+            restartRequired = true;
+            running = false;
+            InvalidatePose();
+            return false;
+        }
+        if (completed >= fenceValue) return true;
+        if (FAILED(fence->SetEventOnCompletion(fenceValue, fenceEvent)) ||
+            ::WaitForSingleObject(fenceEvent, 2000) != WAIT_OBJECT_0 ||
+            fence->GetCompletedValue() == UINT64_MAX ||
+            fence->GetCompletedValue() < fenceValue) {
+            GVR_ERROR("head tracker: GPU fence did not complete; retaining resources, VR paused");
+            running = false;
+            restartRequired = true;
+            InvalidatePose();
+            return false;
+        }
+        return true;
+    }
+
+    bool BeginCopy() {
+        if (!WaitGpu()) return false;
+        if (FAILED(allocator->Reset()) || FAILED(list->Reset(allocator, nullptr))) {
+            GVR_ERROR("head tracker: could not reset GPU copy commands");
+            return false;
+        }
+        return true;
+    }
+
+    bool ExecuteCopy() {
+        if (FAILED(list->Close())) {
+            GVR_ERROR("head tracker: could not close GPU copy commands");
+            return false;
+        }
+        ID3D12CommandList* lists[] = {list};
+        g_queue->ExecuteCommandLists(1, lists);
+        const UINT64 next = fenceValue + 1;
+        if (FAILED(g_queue->Signal(fence, next))) {
+            GVR_ERROR("head tracker: GPU queue signal failed; retaining resources, VR disabled");
+            gpuFailed = true;
+            restartRequired = true;
+            running = false;
+            InvalidatePose();
+            return false;
+        }
+        fenceValue = next;
         return true;
     }
 
@@ -547,20 +785,50 @@ struct Tracker {
     // swapchain -- filled once, then reused every frame -- recreated only when
     // the colour changes.
     XrSwapchain backdrop = XR_NULL_HANDLE;
+    bool backdropAcquired = false;
+    bool backdropWaited = false;
+    bool backdropReady = false;
     unsigned backdropColour = 0;
     ID3D12DescriptorHeap* rtvHeap = nullptr;
 
+    bool WaitImage(XrSwapchain chain) {
+        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        wait.timeout = XR_INFINITE_DURATION;
+        const XrResult result = xrWaitSwapchainImage(chain, &wait);
+        if (XR_FAILED(result) || result == XR_TIMEOUT_EXPIRED) {
+            char name[XR_MAX_RESULT_STRING_SIZE];
+            GVR_ERROR("head tracker: swapchain image wait did not complete: %s",
+                      ResultName(instance, result, name));
+            return false;
+        }
+        return true;
+    }
+
+    bool ReleaseBackdrop() {
+        if (!backdropAcquired) return true;
+        if (!backdropWaited) {
+            if (!WaitImage(backdrop)) return false;
+            backdropWaited = true;
+        }
+        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        XR_CHECK(instance, xrReleaseSwapchainImage(backdrop, &release));
+        backdropAcquired = backdropWaited = false;
+        return true;
+    }
+
     bool EnsureBackdrop(unsigned colour) {
-        if (backdrop != XR_NULL_HANDLE && colour == backdropColour) {
+        if (backdropReady && backdrop != XR_NULL_HANDLE && colour == backdropColour) {
             return true;
         }
         if (!EnsureCopyObjects() || rtvHeap == nullptr) {
             return false;
         }
         if (backdrop != XR_NULL_HANDLE) {
-            xrDestroySwapchain(backdrop);
+            if (!WaitGpu() || !ReleaseBackdrop()) return false;
+            XR_CHECK(instance, xrDestroySwapchain(backdrop));
             backdrop = XR_NULL_HANDLE;
         }
+        backdropReady = false;
         // The same sRGB format the other swapchains ended up with, if any;
         // otherwise the common one.
         DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
@@ -586,16 +854,20 @@ struct Tracker {
         XR_CHECK(instance, xrEnumerateSwapchainImages(
                                backdrop, 1, &count,
                                reinterpret_cast<XrSwapchainImageBaseHeader*>(&image)));
-        uint32_t index = 0;
-        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-        wait.timeout = XR_INFINITE_DURATION;
-        XR_CHECK(instance, xrAcquireSwapchainImage(backdrop, nullptr, &index));
-        XR_CHECK(instance, xrWaitSwapchainImage(backdrop, &wait));
-
-        if (fence->GetCompletedValue() < fenceValue) {
-            fence->SetEventOnCompletion(fenceValue, fenceEvent);
-            ::WaitForSingleObject(fenceEvent, 1000);
+        if (count != 1 || image.texture == nullptr) {
+            GVR_ERROR("head tracker: invalid static backdrop image");
+            return false;
         }
+        uint32_t index = 0;
+        XR_CHECK(instance, xrAcquireSwapchainImage(backdrop, nullptr, &index));
+        backdropAcquired = true;
+        if (index != 0) {
+            GVR_ERROR("head tracker: invalid static backdrop image index");
+            return false;
+        }
+        if (!WaitImage(backdrop)) return false;
+        backdropWaited = true;
+        if (!BeginCopy()) return false;
         const D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvHeap->GetCPUDescriptorHandleForHeapStart();
         D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
         rtvDesc.Format = format;
@@ -613,17 +885,10 @@ struct Tracker {
             return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
         };
         const FLOAT clear[4] = {channel(colour >> 16), channel(colour >> 8), channel(colour), 1.0f};
-        allocator->Reset();
-        list->Reset(allocator, nullptr);
         list->ClearRenderTargetView(rtv, clear, 0, nullptr);
-        list->Close();
-        ID3D12CommandList* lists[] = {list};
-        g_queue->ExecuteCommandLists(1, lists);
-        g_queue->Signal(fence, ++fenceValue);
-
-        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        XR_CHECK(instance, xrReleaseSwapchainImage(backdrop, &release));
+        if (!ExecuteCopy() || !ReleaseBackdrop()) return false;
         backdropColour = colour;
+        backdropReady = true;
         GVR_INFO("head tracker: background colour #%06X", colour);
         return true;
     }
@@ -638,7 +903,12 @@ struct Tracker {
         if (same && chain.failed) {
             return false;  // already reported for this backbuffer
         }
-        DestroySwapchain(chain);
+        if (chain.acquired) {
+            GVR_ERROR("head tracker: refused to resize an acquired swapchain");
+            return false;
+        }
+        if (!WaitGpu()) return false;
+        if (!DestroySwapchain(chain)) return false;
         chain.width = wantWidth;
         chain.height = backbuffer.Height;
         chain.backbufferFormat = backbuffer.Format;
@@ -691,7 +961,7 @@ struct Tracker {
     }
 
     // Copies the frame the game is about to present into a headset swapchain.
-    bool CopyBackbuffer(IDXGISwapChain* gameSwapChain, Chain& chain) {
+    bool CopyBackbuffer(IDXGISwapChain* gameSwapChain, Chain& chain, bool hold = false) {
         IDXGISwapChain3* swapChain3 = nullptr;
         if (FAILED(gameSwapChain->QueryInterface(IID_PPV_ARGS(&swapChain3)))) {
             return false;
@@ -704,7 +974,7 @@ struct Tracker {
             return false;
         }
         // At Present the backbuffer is in the PRESENT state.
-        const bool copied = CopyTexture(backbuffer, D3D12_RESOURCE_STATE_PRESENT, chain);
+        const bool copied = CopyTexture(backbuffer, D3D12_RESOURCE_STATE_PRESENT, chain, hold);
         backbuffer->Release();
         return copied;
     }
@@ -725,30 +995,16 @@ struct Tracker {
         }
 
         bool drawn = false;
-        if (EnsureCopyObjects() && EnsureSwapchain(chain, backbuffer->GetDesc())) {
-            uint32_t index = 0;
-            XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-            wait.timeout = XR_INFINITE_DURATION;
-            if (XR_SUCCEEDED(xrAcquireSwapchainImage(chain.handle, nullptr, &index))) {
-                if (XR_SUCCEEDED(xrWaitSwapchainImage(chain.handle, &wait))) {
-                    if (fence->GetCompletedValue() < fenceValue) {
-                        fence->SetEventOnCompletion(fenceValue, fenceEvent);
-                        ::WaitForSingleObject(fenceEvent, 1000);
-                    }
-                    allocator->Reset();
-                    list->Reset(allocator, nullptr);
-                    drawn = hudAlphaPass.Record(g_device, list, backbuffer,
-                                                chain.images[index].texture, chain.format);
-                    list->Close();
-                    if (drawn) {
-                        ID3D12CommandList* lists[] = {list};
-                        g_queue->ExecuteCommandLists(1, lists);
-                        g_queue->Signal(fence, ++fenceValue);
-                    }
-                }
-                XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-                xrReleaseSwapchainImage(chain.handle, &release);
-            }
+        if (EnsureCopyObjects() && EnsureSwapchain(chain, backbuffer->GetDesc()) &&
+            AcquireImage(chain) && BeginCopy()) {
+            drawn = hudAlphaPass.Record(g_device, list, backbuffer,
+                                        chain.images[chain.index].texture, chain.format);
+            if (drawn) drawn = ExecuteCopy();
+            else list->Close();
+        }
+        if (chain.acquired && (drawn || WaitGpu())) {
+            const bool released = ReleaseImage(chain);
+            drawn = drawn && released;
         }
         backbuffer->Release();
         return drawn;
@@ -792,57 +1048,124 @@ struct Tracker {
 
     // Copies `source` (currently in `sourceState`, and left in it) into the
     // next image of a headset swapchain.
-    bool CopyTexture(ID3D12Resource* backbuffer, D3D12_RESOURCE_STATES sourceState, Chain& chain) {
-        bool copied = false;
-        if (EnsureCopyObjects() && EnsureSwapchain(chain, backbuffer->GetDesc())) {
-            uint32_t index = 0;
-            XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-            wait.timeout = XR_INFINITE_DURATION;
-            if (XR_SUCCEEDED(xrAcquireSwapchainImage(chain.handle, nullptr, &index))) {
-                if (XR_SUCCEEDED(xrWaitSwapchainImage(chain.handle, &wait))) {
-                    // The allocator can only be reset once the previous copy has run.
-                    if (fence->GetCompletedValue() < fenceValue) {
-                        const HRESULT hr = fence->SetEventOnCompletion(fenceValue, fenceEvent);
-                        if (FAILED(hr) || ::WaitForSingleObject(fenceEvent, 1000) != WAIT_OBJECT_0) {
-                            GVR_ERROR("head tracker: texture copy fence wait failed");
-                            xrReleaseSwapchainImage(chain.handle, nullptr);
-                            return false;
-                        }
-                    }
-                    ID3D12Resource* target = chain.images[index].texture;
-                    allocator->Reset();
-                    list->Reset(allocator, nullptr);
-                    // An acquired colour swapchain image is in RENDER_TARGET and
-                    // must go back in it.
-                    D3D12_RESOURCE_BARRIER toCopy[2] = {
-                        Transition(backbuffer, sourceState, D3D12_RESOURCE_STATE_COPY_SOURCE),
-                        Transition(target, D3D12_RESOURCE_STATE_RENDER_TARGET,
-                                   D3D12_RESOURCE_STATE_COPY_DEST)};
-                    const bool alreadyCopySource = sourceState == D3D12_RESOURCE_STATE_COPY_SOURCE;
-                    list->ResourceBarrier(alreadyCopySource ? 1 : 2,
-                                          toCopy + (alreadyCopySource ? 1 : 0));
-                    D3D12_TEXTURE_COPY_LOCATION source{};
-                    source.pResource = backbuffer;
-                    source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-                    D3D12_TEXTURE_COPY_LOCATION destination{};
-                    destination.pResource = target;
-                    destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-                    list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
-                    D3D12_RESOURCE_BARRIER fromCopy[2] = {
-                        Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, sourceState),
-                        Transition(target, D3D12_RESOURCE_STATE_COPY_DEST,
-                                   D3D12_RESOURCE_STATE_RENDER_TARGET)};
-                    list->ResourceBarrier(alreadyCopySource ? 1 : 2,
-                                          fromCopy + (alreadyCopySource ? 1 : 0));
-                    list->Close();
-                    ID3D12CommandList* lists[] = {list};
-                    g_queue->ExecuteCommandLists(1, lists);
-                    g_queue->Signal(fence, ++fenceValue);
-                    copied = true;
-                }
-                XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-                xrReleaseSwapchainImage(chain.handle, &release);
+    bool AcquireImage(Chain& chain) {
+        if (!chain.acquired) {
+            XR_CHECK(instance, xrAcquireSwapchainImage(chain.handle, nullptr, &chain.index));
+            chain.acquired = true;
+        }
+        if (!chain.waited) {
+            if (!WaitImage(chain.handle)) return false;
+            chain.waited = true;
+        }
+        if (chain.index >= chain.images.size()) {
+            GVR_ERROR("head tracker: runtime returned an invalid swapchain image index");
+            return false;
+        }
+        return true;
+    }
+
+    bool ReleaseImage(Chain& chain) {
+        if (!chain.acquired) return true;
+        if (!chain.waited && !AcquireImage(chain)) {
+            lost = true;
+            return false;
+        }
+        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        XR_CHECK(instance, xrReleaseSwapchainImage(chain.handle, &release));
+        chain.acquired = chain.waited = false;
+        return true;
+    }
+
+    bool ReleasePairImages() {
+        if (!WaitGpu()) return false;
+        const bool left = ReleaseImage(chains[kLeft]);
+        const bool right = ReleaseImage(chains[kRight]);
+        return left && right;
+    }
+
+    bool CompleteReadback(ID3D12Resource* readback) {
+        const bool executed = ExecuteCopy();
+        const bool completed = WaitGpu();
+        if (!executed || !completed) {
+            if (completed) readback->Release();
+            else retainedReadbacks.push_back(readback);
+            return false;
+        }
+        return true;
+    }
+
+    bool ResetPair(const char* reason) {
+        if (pair.Pending() || chains[kLeft].acquired || chains[kRight].acquired) {
+            ++pairResets;
+            GVR_INFO("OFXR: cancel fresh pair: %s (reset %llu)", reason,
+                     static_cast<unsigned long long>(pairResets));
+        }
+        pair.Reset();
+        lastPairSubmit = 0;
+        pairMs = 0;
+        eyeImages[0].valid = eyeImages[1].valid = false;
+        nextEye = 0;
+        const bool disabled = ofxr.Enable(false);
+        const bool released = ReleasePairImages();
+        const bool backdropReleased = WaitGpu() && ReleaseBackdrop();
+        if (!disabled || !released || !backdropReleased) {
+            running = false;
+            InvalidatePose();
+        }
+        return disabled && released && backdropReleased;
+    }
+
+    void CancelFrame(const char* reason) {
+        ResetPair(reason);
+        if (frameBegun) {
+            XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
+            end.displayTime = frameState.predictedDisplayTime;
+            end.environmentBlendMode = blendMode;
+            const XrResult result = xrEndFrame(session, &end);
+            if (XR_FAILED(result)) {
+                GVR_ERROR("head tracker: canceled frame end failed (%d)", static_cast<int>(result));
+                lost = true;
             }
+            frameBegun = false;
+        }
+        InvalidatePose();
+    }
+
+    bool CopyTexture(ID3D12Resource* backbuffer, D3D12_RESOURCE_STATES sourceState,
+                     Chain& chain, bool hold = false) {
+        if (!EnsureCopyObjects()) return false;
+        if (hold && !pair.Pending()) {
+            const auto desc = backbuffer->GetDesc();
+            if (!EnsureSwapchain(chains[kLeft], desc) || !EnsureSwapchain(chains[kRight], desc) ||
+                !AcquireImage(chains[kLeft]) || !AcquireImage(chains[kRight])) return false;
+        } else if (!EnsureSwapchain(chain, backbuffer->GetDesc())) {
+            return false;
+        }
+        if (!AcquireImage(chain)) return false;
+        bool copied = false;
+        if (BeginCopy()) {
+            ID3D12Resource* target = chain.images[chain.index].texture;
+            D3D12_RESOURCE_BARRIER toCopy[2] = {
+                Transition(backbuffer, sourceState, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                Transition(target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST)};
+            const bool alreadyCopySource = sourceState == D3D12_RESOURCE_STATE_COPY_SOURCE;
+            list->ResourceBarrier(alreadyCopySource ? 1 : 2, toCopy + (alreadyCopySource ? 1 : 0));
+            D3D12_TEXTURE_COPY_LOCATION source{};
+            source.pResource = backbuffer;
+            source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            D3D12_TEXTURE_COPY_LOCATION destination{};
+            destination.pResource = target;
+            destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+            D3D12_RESOURCE_BARRIER fromCopy[2] = {
+                Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, sourceState),
+                Transition(target, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET)};
+            list->ResourceBarrier(alreadyCopySource ? 1 : 2, fromCopy + (alreadyCopySource ? 1 : 0));
+            copied = ExecuteCopy();
+        }
+        if (!hold) {
+            const bool released = (copied || WaitGpu()) && ReleaseImage(chain);
+            return copied && released;
         }
         return copied;
     }
@@ -934,12 +1257,11 @@ struct Tracker {
         if (SUCCEEDED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
                                                         D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                                         IID_PPV_ARGS(&readback)))) {
-            if (fence->GetCompletedValue() < fenceValue) {
-                fence->SetEventOnCompletion(fenceValue, fenceEvent);
-                ::WaitForSingleObject(fenceEvent, 1000);
+            if (!BeginCopy()) {
+                readback->Release();
+                backbuffer->Release();
+                return;
             }
-            allocator->Reset();
-            list->Reset(allocator, nullptr);
             D3D12_RESOURCE_BARRIER barrier = Transition(backbuffer, D3D12_RESOURCE_STATE_PRESENT,
                                                         D3D12_RESOURCE_STATE_COPY_SOURCE);
             list->ResourceBarrier(1, &barrier);
@@ -954,12 +1276,10 @@ struct Tracker {
             barrier = Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE,
                                  D3D12_RESOURCE_STATE_PRESENT);
             list->ResourceBarrier(1, &barrier);
-            list->Close();
-            ID3D12CommandList* lists[] = {list};
-            g_queue->ExecuteCommandLists(1, lists);
-            g_queue->Signal(fence, ++fenceValue);
-            fence->SetEventOnCompletion(fenceValue, fenceEvent);
-            ::WaitForSingleObject(fenceEvent, 2000);
+            if (!CompleteReadback(readback)) {
+                backbuffer->Release();
+                return;
+            }
 
             void* mapped = nullptr;
             if (SUCCEEDED(readback->Map(0, nullptr, &mapped))) {
@@ -1023,12 +1343,10 @@ struct Tracker {
                                                      IID_PPV_ARGS(&readback)))) {
             return;
         }
-        if (fence->GetCompletedValue() < fenceValue) {
-            fence->SetEventOnCompletion(fenceValue, fenceEvent);
-            ::WaitForSingleObject(fenceEvent, 1000);
+        if (!BeginCopy()) {
+            readback->Release();
+            return;
         }
-        allocator->Reset();
-        list->Reset(allocator, nullptr);
         D3D12_RESOURCE_BARRIER barrier =
             Transition(source, sourceState, D3D12_RESOURCE_STATE_COPY_SOURCE);
         list->ResourceBarrier(1, &barrier);
@@ -1042,12 +1360,7 @@ struct Tracker {
         list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
         barrier = Transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, sourceState);
         list->ResourceBarrier(1, &barrier);
-        list->Close();
-        ID3D12CommandList* lists[] = {list};
-        g_queue->ExecuteCommandLists(1, lists);
-        g_queue->Signal(fence, ++fenceValue);
-        fence->SetEventOnCompletion(fenceValue, fenceEvent);
-        ::WaitForSingleObject(fenceEvent, 2000);
+        if (!CompleteReadback(readback)) return;
 
         void* mapped = nullptr;
         if (SUCCEEDED(readback->Map(0, nullptr, &mapped))) {
@@ -1143,12 +1456,10 @@ struct Tracker {
         }
         ID3D12Resource* source = eye == 0 ? scene : (mirrorValid ? mirrorTexture : nullptr);
         if (mirrorTexture != nullptr && source != nullptr) {
-            if (fence->GetCompletedValue() < fenceValue) {
-                fence->SetEventOnCompletion(fenceValue, fenceEvent);
-                ::WaitForSingleObject(fenceEvent, 1000);
+            if (!BeginCopy()) {
+                backbuffer->Release();
+                return;
             }
-            allocator->Reset();
-            list->Reset(allocator, nullptr);
             // The scene texture and the mirror both rest in COPY_DEST.
             D3D12_RESOURCE_BARRIER before[2] = {
                 Transition(source, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE),
@@ -1163,10 +1474,7 @@ struct Tracker {
                 Transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
                 Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT)};
             list->ResourceBarrier(2, after);
-            list->Close();
-            ID3D12CommandList* lists[] = {list};
-            g_queue->ExecuteCommandLists(1, lists);
-            g_queue->Signal(fence, ++fenceValue);
+            if (!ExecuteCopy()) mirrorValid = false;
         }
         backbuffer->Release();
     }
@@ -1350,8 +1658,8 @@ struct Tracker {
         return true;
     }
 
-    // Ends the begun frame, showing the game's frame if there is one to show.
-    void Submit(IDXGISwapChain* gameSwapChain) {
+    // False leaves the frame open for the second source render of a fresh pair.
+    bool Submit(IDXGISwapChain* gameSwapChain) {
         XrCompositionLayerProjectionView views[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                                      {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
@@ -1403,6 +1711,21 @@ struct Tracker {
             vr12::GetSettings().afwEnabled.load()) {
             SetAfwStatus("paused (menus or headset idle)");
         }
+        const bool wantPairs = ofxr.Loaded() && immersive && !mono &&
+                               frameState.shouldRender && !fullScreenUi &&
+                               !ui12::CenterPromptActive() && !vr12::GetSettings().devKeys.load();
+        if (pairMode != wantPairs) {
+            if (!ResetPair("render/UI mode changed")) {
+                CancelFrame("could not change pair mode");
+                return true;
+            }
+            pairMode = wantPairs;
+        }
+        if (!ofxr.Enable(wantPairs)) {
+            running = false;
+            CancelFrame("bridge control failed");
+            return true;
+        }
 
         // The backdrop goes first, so everything else is drawn over it. It is
         // only needed where the picture does not fill the view: behind the
@@ -1445,12 +1768,47 @@ struct Tracker {
                 g_appliedPending = false;
                 rendered = g_applied;
             }
+            if (pairMode) {
+                const auto& settings = vr12::GetSettings();
+                have = have && rendered.source == g_presentSerial &&
+                       rendered.geometry.generation == g_geometryGeneration.load() &&
+                       rendered.fovScale == settings.fovScale.load() &&
+                       rendered.geometry.worldScale == settings.unitsPerMetre.load() &&
+                       rendered.geometry.seat == std::array<float, 3>{
+                           settings.seatX.load(), settings.seatY.load(), settings.seatZ.load()} &&
+                       rendered.renderMode == settings.renderMode.load();
+            }
             const int target = mono ? kLeft : rendered.eye;
             const bool copied =
                 have && (splitScene != nullptr
                              ? CopyTexture(splitScene, D3D12_RESOURCE_STATE_COPY_DEST,
-                                           chains[target])
-                             : CopyBackbuffer(gameSwapChain, chains[target]));
+                                           chains[target], pairMode)
+                             : CopyBackbuffer(gameSwapChain, chains[target], pairMode));
+            bool pairComplete = false;
+            if (pairMode) {
+                AfrPair::Result paired = AfrPair::Result::Invalid;
+                if (copied) {
+                    PairEye frame;
+                    frame.source = rendered.source;
+                    frame.eye = rendered.eye;
+                    frame.geometry = rendered.geometry;
+                    frame.geometry.width = chains[target].width;
+                    frame.geometry.height = chains[target].height;
+                    frame.geometry.format = chains[target].format;
+                    frame.geometry.tanHorizontal = rendered.tanHalfHorizontal;
+                    frame.geometry.tanVertical = rendered.tanHalfVertical;
+                    frame.pose = rendered.raw;
+                    frame.fov = rendered.fov;
+                    frame.otherFov = rendered.otherFov;
+                    paired = pair.Push(frame);
+                }
+                if (paired == AfrPair::Result::Invalid) {
+                    ResetPair("missing, changed or out-of-order source render");
+                } else if (paired == AfrPair::Result::Complete) {
+                    pairComplete = ReleasePairImages();
+                    if (!pairComplete) ResetPair("could not release complete pair");
+                }
+            }
             if (copied && mono) {
                 for (int eye = 0; eye < 2; ++eye) {
                     EyeImage& image = eyeImages[eye];
@@ -1460,7 +1818,7 @@ struct Tracker {
                     image.tanHalfVertical = rendered.tanHalfVertical;
                     image.fov = eye == 0 ? rendered.fov : rendered.otherFov;
                 }
-            } else if (copied) {
+            } else if (copied && (!pairMode || pair.Pending() || pairComplete)) {
                 EyeImage& image = eyeImages[rendered.eye];
                 image.valid = true;
                 image.pose = rendered.raw;
@@ -1468,7 +1826,9 @@ struct Tracker {
                 image.tanHalfVertical = rendered.tanHalfVertical;
                 image.fov = rendered.fov;
             }
-            if (afw::SupportedGame(vr12::CurrentGame().steamAppId) &&
+            // AFW fills the stale eye; OFXR AER needs plain alternate eyes, so
+            // the two never run together (pairMode only exists in ofxr_aer).
+            if (!pairMode && afw::SupportedGame(vr12::CurrentGame().steamAppId) &&
                 vr12::GetSettings().afwEnabled.load()) {
                 if (!mono && copied && splitScene && !fullScreenUi &&
                     WarpDlssEye(splitScene, rendered)) {
@@ -1485,6 +1845,12 @@ struct Tracker {
                 }
             } else {
                 if (!g_afwFatal.load()) SetAfwStatus("disabled");
+            }
+            if (pairMode && pair.Pending()) {
+                if (splitScene != nullptr && vr12::GetSettings().mirrorDesktop.load()) {
+                    MirrorToDesktop(gameSwapChain, splitScene, rendered.eye);
+                }
+                return false;
             }
             if (eyeImages[0].valid && eyeImages[1].valid) {
                 for (int eye = 0; eye < 2; ++eye) {
@@ -1680,6 +2046,14 @@ struct Tracker {
         end.layers = layers;
         const XrResult result = xrEndFrame(session, &end);
         frameBegun = false;
+        ++endFrames;
+        if (XR_FAILED(result)) ++endFailures;
+        if (!frameState.shouldRender) ++notRendered;
+        if (layerCount == 0) ++emptyEnds;
+        for (uint32_t i = 0; i < layerCount; ++i) {
+            if (layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) ++projectionLayers;
+            else if (layers[i]->type == XR_TYPE_COMPOSITION_LAYER_QUAD) ++quadLayers;
+        }
         if (XR_FAILED(result)) {
             static ULONGLONG lastLogged = 0;
             const ULONGLONG now = ::GetTickCount64();
@@ -1688,36 +2062,79 @@ struct Tracker {
                 char name[XR_MAX_RESULT_STRING_SIZE];
                 GVR_ERROR("head tracker: xrEndFrame failed: %s", ResultName(instance, result, name));
             }
+            ResetPair("xrEndFrame failed");
+            lost = true;
         }
+        if (XR_SUCCEEDED(result) && pairMode && layerCount > 0 &&
+            eyeImages[0].valid && eyeImages[1].valid) {
+            ++pairSubmissions;
+            const double submittedAt = NowMs();
+            if (lastPairSubmit > 0) pairMs = Smooth(pairMs, submittedAt - lastPairSubmit);
+            lastPairSubmit = submittedAt;
+        }
+        return true;
     }
 
-    void DestroySwapchain(Chain& chain) {
+    bool DestroySwapchain(Chain& chain) {
+        if (chain.acquired && !ReleaseImage(chain)) {
+            GVR_ERROR("head tracker: refusing destruction of an acquired swapchain; restart required");
+            return false;
+        }
         if (chain.handle != XR_NULL_HANDLE) {
-            xrDestroySwapchain(chain.handle);
+            XR_CHECK(instance, xrDestroySwapchain(chain.handle));
         }
         chain.handle = XR_NULL_HANDLE;
         chain.images.clear();
         chain.failed = false;
+        chain.acquired = chain.waited = false;
+        return true;
     }
 
     void Destroy() {
         afwLastSerial = 0;
         afwLastEye = -1;
+        StopDiagnostics();
+        if (!WaitGpu()) {
+            restartRequired = true;
+            lost = false;
+            return;
+        }
+        CancelFrame("session teardown");
+        for (auto* readback : retainedReadbacks) readback->Release();
+        retainedReadbacks.clear();
         for (Chain& chain : chains) {
-            DestroySwapchain(chain);
+            if (!DestroySwapchain(chain)) {
+                restartRequired = true;
+                running = false;
+                lost = false;
+                return;
+            }
         }
         if (backdrop != XR_NULL_HANDLE) {
-            xrDestroySwapchain(backdrop);
+            if (!ReleaseBackdrop() || XR_FAILED(xrDestroySwapchain(backdrop))) {
+                GVR_ERROR("head tracker: backdrop cleanup failed; restart required");
+                running = false;
+                restartRequired = true;
+                lost = false;
+                return;
+            }
             backdrop = XR_NULL_HANDLE;
+            backdropReady = false;
         }
         if (viewSpace != XR_NULL_HANDLE) xrDestroySpace(viewSpace);
         if (localSpace != XR_NULL_HANDLE) xrDestroySpace(localSpace);
         if (session != XR_NULL_HANDLE) xrDestroySession(session);
         viewSpace = localSpace = XR_NULL_HANDLE;
         session = XR_NULL_HANDLE;
+        restartRequired = false;
         running = false;
         lost = false;
         frameBegun = false;
+        pair.Reset();
+        pairMode = false;
+        nextEye = 0;
+        lastPairSubmit = 0;
+        pairMs = 0;
         eyeImages[0].valid = eyeImages[1].valid = false;
         announced = -1;
     }
@@ -1815,18 +2232,54 @@ void OnPresent(IDXGISwapChain* swapChain) {
     static int recentIndex = 0;
 
     const double entry = NowMs();
+    {
+        std::lock_guard<std::mutex> lock(g_poseMutex);
+        ++g_presentSerial;
+    }
     double afterSubmit = entry;
     bool running = false;
     {
         std::lock_guard<std::mutex> lock(g_sessionMutex);
+        if (g_tracker.ofxr.Loaded()) {
+            OfxrSnapshot before;
+            if (!g_tracker.ofxr.ReadSnapshot(&before)) {
+                g_tracker.running = false;
+                g_tracker.CancelFrame("bridge preflight failed");
+            }
+        }
         running = g_tracker.running;
         if (running) {
             if (g_tracker.frameBegun) {
                 g_tracker.Submit(swapChain);
             }
             afterSubmit = NowMs();
-            g_tracker.WaitAndBegin();
+            if (g_tracker.running && !g_tracker.lost) {
+                if (!g_tracker.frameBegun) {
+                    g_tracker.WaitAndBegin();
+                } else if (!g_tracker.RefreshViews()) {
+                    g_tracker.CancelFrame("second-eye tracking unavailable");
+                }
+            }
         }
+        OfxrSnapshot snapshot;
+        bool snapshotRead = false;
+        if (g_tracker.ofxr.Loaded()) {
+            snapshotRead = g_tracker.ofxr.ReadSnapshot(&snapshot);
+            if (!snapshotRead) {
+                g_tracker.running = false;
+                g_tracker.CancelFrame("bridge snapshot failed");
+            }
+        }
+        g_tracker.RecordDiagnostics(entry, afterSubmit, NowMs());
+        std::lock_guard<std::mutex> statsLock(g_statsMutex);
+        g_stats.ofxrStatus = g_tracker.ofxr.StatusText();
+        g_stats.ofxrPairing = g_tracker.pairMode && g_tracker.running;
+        g_stats.ofxrPairs = g_tracker.pairSubmissions;
+        g_stats.ofxrResets = g_tracker.pairResets;
+        g_stats.pairMs = g_tracker.pairMs;
+        g_stats.ofxrReady = snapshotRead && snapshot.ready != 0;
+        g_stats.ofxrPending = snapshotRead && snapshot.pending != 0;
+        running = g_tracker.running;
     }
     const double exit = NowMs();
 
@@ -1874,6 +2327,7 @@ bool SetSeatFromHead() {
         settings.seatX.store(settings.seatX.load() + g_headRecentred.x);
         settings.seatY.store(settings.seatY.load() + g_headRecentred.y);
         settings.seatZ.store(settings.seatZ.load() + g_headRecentred.z);
+        ++g_geometryGeneration;
     }
     GVR_INFO("head tracker: seat offset now (%.3f, %.3f, %.3f) m", settings.seatX.load(),
              settings.seatY.load(), settings.seatZ.load());
@@ -1910,6 +2364,9 @@ bool AcquireRenderEye(RenderEye* eye) {
     eye->tanHalfHorizontal = g_published.tanHalfHorizontal;
     eye->tanHalfVertical = g_published.tanHalfVertical;
     g_applied = g_published;
+    const auto& settings = vr12::GetSettings();
+    g_applied.geometry.worldScale = settings.unitsPerMetre.load();
+    g_applied.geometry.seat = {settings.seatX.load(), settings.seatY.load(), settings.seatZ.load()};
     g_appliedPending = true;
     return true;
 }
@@ -1987,6 +2444,7 @@ void SealAfwFrame() {
 const char* AfwStatus() { return g_afwStatus.load(); }
 
 void RecenterHead() {
+    ++g_geometryGeneration;
     g_recenterRequested.store(true);
 }
 

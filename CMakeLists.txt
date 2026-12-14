@@ -74,6 +74,7 @@ add_library(ForzaMotorsportVR SHARED
     src/memory/dx12_camera_transform.cpp
 
     src/openxr/xr_head_tracker.cpp
+    src/openxr/ofxr_layer.cpp
     src/openxr/hud_alpha_pass.cpp
     src/openxr/afw_plugin.cpp
 
@@ -196,6 +197,9 @@ fmvr_test(ForzaUserConfigTests tests/forza_user_config_tests.cpp)
 fmvr_test(RecenterOriginTests tests/recenter_origin_tests.cpp
           src/common/recenter_origin.cpp src/common/util/log.cpp src/common/util/paths.cpp)
 fmvr_test(RttiTests tests/rtti_tests.cpp src/common/rtti.cpp)
+# OFXR AER: the fresh left/right pair gate (CPU only).
+fmvr_test(AfrPairTests tests/afr_pair_tests.cpp)
+target_link_libraries(AfrPairTests PRIVATE openxr_loader)
 
 # AFW: the host against a copy-only plugin double (never packaged).
 add_library(AfwTestPlugin SHARED EXCLUDE_FROM_ALL tests/afw_test_plugin.cpp)
