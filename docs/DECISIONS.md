@@ -193,3 +193,11 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     not `CodiesVR_OFXR` as in 28 and 30: this mod is not a CodiesVR mod.
     The loader, setup, package and README use `OFXR`; nothing else
     changes.
+
+32. **The HUD panel holds its last image for up to 250 ms** when a frame
+    brings no HUD (Forza skips its HUD draws on some frames). The quad is
+    resubmitted without acquiring a new image, so the layer set stays the
+    same: OFXR AER resets its frame history whenever the layer count
+    changes (ENGINE-NOTES "OFXR AER once-a-second hitch"), and without
+    OFXR the panel no longer blinks. Rejected: rendering the HUD on the
+    half-pair Present (an extra acquire outside the pair's frame).

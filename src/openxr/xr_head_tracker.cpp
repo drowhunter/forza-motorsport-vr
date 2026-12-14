@@ -287,6 +287,14 @@ struct Tracker {
     };
     EyeImage eyeImages[2];
     bool wasImmersive = false;
+    // When the HUD panel last got a fresh picture (NowMs), and for which
+    // kind of 2D picture. Forza skips its HUD draws on some frames; the panel
+    // then shows its previous image for a short while instead of vanishing,
+    // which flickered the HUD and, with OFXR AER, changed the layer set and
+    // reset OFXR's frame history (a re-initialisation stall each time).
+    double hudPanelFreshMs = -1.0;
+    bool hudPanelFullScreen = false;
+    static constexpr double kHudPanelHoldMs = 250.0;
 
     ID3D12CommandAllocator* allocator = nullptr;
     ID3D12GraphicsCommandList* list = nullptr;
@@ -1710,6 +1718,7 @@ struct Tracker {
         const bool immersive = g_immersive.load();
         if (immersive != wasImmersive) {
             wasImmersive = immersive;
+            hudPanelFreshMs = -1.0;
             eyeImages[0].valid = eyeImages[1].valid = false;
         }
         const bool mono = vr12::GetSettings().renderMode.load() == 1;
@@ -1916,10 +1925,23 @@ struct Tracker {
                 //  - the mod's own overlay: likewise (further down).
                 const int hudMode = settings.hudMode.load();
                 const bool showPanel = fullScreenUi || hudMode == 1;
-                if (splitScene != nullptr && showPanel &&
-                    (hudLayer != nullptr
-                         ? RenderHudLayer(hudLayer, chains[kHud])
-                         : RenderHud(gameSwapChain, chains[kHud]))) {
+                const bool freshHud = splitScene != nullptr && showPanel &&
+                                      (hudLayer != nullptr
+                                           ? RenderHudLayer(hudLayer, chains[kHud])
+                                           : RenderHud(gameSwapChain, chains[kHud]));
+                const double nowMs = NowMs();
+                if (freshHud) {
+                    hudPanelFreshMs = nowMs;
+                    hudPanelFullScreen = fullScreenUi;
+                } else if (!showPanel) {
+                    hudPanelFreshMs = -1.0;
+                }
+                // No HUD this frame: resubmit the panel's last released image
+                // (no acquire), briefly, so the layer set stays the same.
+                const bool heldHud = !freshHud && showPanel && hudPanelFreshMs >= 0.0 &&
+                                     hudPanelFullScreen == fullScreenUi &&
+                                     nowMs - hudPanelFreshMs <= kHudPanelHoldMs;
+                if (freshHud || heldHud) {
                     using namespace xrmath;
                     const Chain& chain = chains[kHud];
                     const float width =

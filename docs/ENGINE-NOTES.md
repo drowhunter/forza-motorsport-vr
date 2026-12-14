@@ -365,3 +365,15 @@ near 0.1, far 65504, depth inverted (the main view's own projection block
 at +0xA0 has near 0.3, far 65504). With the camera recorded, AFW loads,
 runs mode 3 at 4608x3696 with motion scale (-4608, -3696) and reports
 active. [S] log + xrsim eye dump; picture quality [H].
+
+## OFXR AER once-a-second hitch (headset run, 2026-12-14)
+
+- [H] With `frame_generation = ofxr_aer`: a hitch and HUD flicker about
+  once a second; gone with frame generation off.
+- [S] OFXR's flight log of that race: 55 `continuity_reset` events, each
+  followed by `synthesis_initialize` (17-58 ms) and re-priming. Every
+  reset comes right after the app's layer count went from 2 (projection +
+  HUD quad) to 1 and back: Forza skips its HUD draws on some frames, so
+  the HUD panel quad was left out of that pair's submission.
+- Fix: the HUD panel resubmits its last released image for up to 250 ms
+  when a frame has no HUD (DECISIONS 32). [H] pending.
