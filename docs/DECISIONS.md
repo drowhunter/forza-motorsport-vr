@@ -188,3 +188,8 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     is kept as `dxgi.dll.fmvr-original` and put back on uninstall; ReShade
     does not run while the mod is installed (the proxy loads System32's
     DXGI).
+
+31. **The OFXR folder is `<game>\OFXR`** (user's choice, 2026-12-14),
+    not `CodiesVR_OFXR` as in 28 and 30: this mod is not a CodiesVR mod.
+    The loader, setup, package and README use `OFXR`; nothing else
+    changes.

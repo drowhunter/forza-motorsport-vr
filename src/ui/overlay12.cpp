@@ -1689,7 +1689,7 @@ void DrawSettingsTab(const xr12::Stats& stats) {
         ImGui::SetTooltip("Off: plain alternate eyes.\n"
                           "AFW: PureDark's warp fills the other eye every frame.\n"
                           "OFXR AER: OFXR-Bridge 0.4 builds both eyes at one moment from\n"
-                          "left/right pairs, colour only. Needs the CodiesVR_OFXR payload\n"
+                          "left/right pairs, colour only. Needs the OFXR folder\n"
                           "and a game restart. Turn the runtime's motion smoothing and the\n"
                           "game's own DLSS frame generation off.");
     }

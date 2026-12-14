@@ -11,7 +11,7 @@ DLSS inputs, or OFXR-Bridge AER frame generation.
 Install: run `ForzaMotorsportVR-Setup.bat` from the package (game closed).
 It finds the game, copies `dxgi.dll` next to
 `forza_steamworks_release_final.exe`, PureDark AFW to
-`THIRD_PARTY\PureDarkAFW` and OFXR-Bridge to `CodiesVR_OFXR`. An existing
+`THIRD_PARTY\PureDarkAFW` and OFXR-Bridge to `OFXR`. An existing
 `dxgi.dll` (ReShade) is kept as `dxgi.dll.fmvr-original` and put back when
 you run the setup again to uninstall.
 

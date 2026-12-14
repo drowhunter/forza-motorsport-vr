@@ -366,7 +366,7 @@ bool OfxrLayer::SetDiagnosticLogging(bool enabled) {
 const char* OfxrLayer::StatusText() const {
     switch (status_) {
         case Status::Off: return "off";
-        case Status::Unavailable: return "payload missing in CodiesVR_OFXR (ordinary rendering)";
+        case Status::Unavailable: return "payload missing in the game's OFXR folder (ordinary rendering)";
         case Status::Loaded: return "loaded, bypassed";
         case Status::Pairing: return "AER 2X, fresh left/right pairs";
         case Status::Failed: return "failed (see forzavr.log)";

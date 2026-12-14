@@ -25,7 +25,7 @@ rem this name and put back on uninstall.
 set "ORIGINAL=dxgi.dll.fmvr-original"
 rem Lists the PureDark AFW files this installer placed, so uninstall removes only those.
 set "AFWMARKER=forzavr-bundled.installed"
-rem Marks a CodiesVR_OFXR folder this installer created, so uninstall removes only that one.
+rem Marks an OFXR folder this installer created, so uninstall removes only that one.
 set "OFXRMARKER=forzavr-bundled.installed"
 rem The game's graphics settings; the mod keeps the untouched file as *.fmvr-backup.
 set "CFG=%LOCALAPPDATA%\Microsoft.ForzaMotorsport\User_SteamLocalStorageDirectory\ConnectedStorage\ForzaUserConfigSelections\UserConfigSelections"
@@ -210,7 +210,7 @@ rem ==========================================================================
 :install_afw
 rem PureDark AFW from this package, unless the user already has a plugin. The
 rem mod loads THIRD_PARTY\PureDarkAFW\PDAFWPlugin.dll first, so this is the
-rem only copy placed (none next to the game's exe, none in CodiesVR_OFXR).
+rem only copy placed (none next to the game's exe, none in the OFXR folder).
 set "AFWSRC=!PKG!THIRD_PARTY\PureDarkAFW"
 set "AFWDST=!GAMEDIR!\THIRD_PARTY\PureDarkAFW"
 if not exist "!AFWSRC!\PDAFWPlugin.dll" exit /b 0
@@ -254,21 +254,21 @@ exit /b 0
 rem ==========================================================================
 :install_ofxr
 rem OFXR-Bridge from this package, for OFXR AER frame generation (Frame
-rem generation in the VR menu). It goes in CodiesVR_OFXR beside dxgi.dll; the
+rem generation in the VR menu). It goes in the OFXR folder beside dxgi.dll; the
 rem OFXR tray is not needed and is left alone. A folder the user put there
 rem themselves is kept. PDAFWPlugin.dll is not part of it.
 set "OFXRSRC=!PKG!THIRD_PARTY\OFXR-Bridge"
-set "OFXRDST=!GAMEDIR!\CodiesVR_OFXR"
+set "OFXRDST=!GAMEDIR!\OFXR"
 if not exist "!OFXRSRC!\XR_APILAYER_XRFrameBridge_diagnostic.dll" exit /b 0
 if exist "!OFXRDST!" if not exist "!OFXRDST!\%OFXRMARKER%" (
-    echo   Keeping the CodiesVR_OFXR folder already in the game folder.
+    echo   Keeping the OFXR folder already in the game folder.
     exit /b 0
 )
 rem Update: start from the new release's files only.
 if exist "!OFXRDST!\%OFXRMARKER%" rd /s /q "!OFXRDST!" >nul 2>&1
 "%SystemRoot%\System32\xcopy.exe" "!OFXRSRC!" "!OFXRDST!\" /e /i /y /q >nul
 if errorlevel 1 (
-    echo   Could not copy OFXR-Bridge into CodiesVR_OFXR. OFXR AER will not be available.
+    echo   Could not copy OFXR-Bridge into the OFXR folder. OFXR AER will not be available.
     exit /b 0
 )
 rem Run from a checkout: the manifest lives in support\ofxr.
@@ -277,15 +277,15 @@ if not exist "!OFXRDST!\ofxr_explicit.json" if exist "!PKG!support\ofxr\ofxr_exp
 )
 if exist "!OFXRDST!\PDAFWPlugin.dll" del /q "!OFXRDST!\PDAFWPlugin.dll" >nul 2>&1
 > "!OFXRDST!\%OFXRMARKER%" echo %OFXRMARKER%
-echo   Installed OFXR-Bridge for OFXR AER frame generation ^(CodiesVR_OFXR^).
+echo   Installed OFXR-Bridge for OFXR AER frame generation ^(OFXR^).
 exit /b 0
 
 :uninstall_ofxr
-set "OFXRDST=!GAMEDIR!\CodiesVR_OFXR"
+set "OFXRDST=!GAMEDIR!\OFXR"
 if not exist "!OFXRDST!\%OFXRMARKER%" exit /b 0
 rd /s /q "!OFXRDST!" >nul 2>&1
 if exist "!OFXRDST!" (
-    echo   Could not remove the CodiesVR_OFXR folder.
+    echo   Could not remove the OFXR folder.
 ) else (
     echo   Removed the bundled OFXR-Bridge files.
 )

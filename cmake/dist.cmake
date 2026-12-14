@@ -9,7 +9,7 @@
 #   THIRD_PARTY\PureDarkAFW\   PDAFWPlugin.dll + PureDark's notice (one copy)
 #   THIRD_PARTY\OFXR-Bridge\   OFXR's layer DLL, its GPL-3.0 notices and our
 #                              explicit-layer manifest; the installer copies it
-#                              to <game>\CodiesVR_OFXR
+#                              to <game>\OFXR
 # PDAFWPlugin.dll ships once, under PureDarkAFW: OFXR-Bridge's own copy (it
 # loads it only for Luke Ross mods) is left out.
 

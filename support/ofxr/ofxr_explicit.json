@@ -5,6 +5,6 @@
     "library_path": "./XR_APILAYER_XRFrameBridge_diagnostic.dll",
     "api_version": "1.0",
     "implementation_version": "1185",
-    "description": "ForzaMotorsportVR / CodiesVR private OFXR-Bridge 0.4.x (AER). Explicit layer; never register system-wide."
+    "description": "ForzaMotorsportVR private OFXR-Bridge 0.4.x (AER). Explicit layer; never register system-wide."
   }
 }

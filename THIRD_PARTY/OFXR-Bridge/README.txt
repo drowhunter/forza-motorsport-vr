@@ -9,8 +9,8 @@ manifest the mod uses to load it). The release's other DLLs are not used by
 OFXR AER in a D3D12 game. OFXR-Bridge is tig3rmast3r's work:
   https://github.com/tig3rmast3r/OFXR-Bridge
 
-In the game folder they go in CodiesVR_OFXR, beside the mod's dxgi.dll (the
-same folder name the CodiesVR GRID / DiRT mods use). The mod loads that copy
+In the game folder they go in a folder named OFXR, beside the mod's dxgi.dll.
+The mod loads that copy
 itself, for this game only: the OFXR tray need not be installed or running,
 and an armed tray's copy is kept out of the game. Turn it on in the VR menu:
 Frame generation > OFXR AER, then restart the game.

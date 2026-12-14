@@ -42,8 +42,8 @@ public:
     static constexpr const char* Name = "XR_APILAYER_OFXRBridge";
     // 0.4.0 is build 1185, the first with AER frame generation.
     static constexpr std::uint32_t MinimumVersion = 1185;
-    // Next to the mod DLL. Same game-neutral name as the CodiesVR mods use.
-    static constexpr const wchar_t* Folder = L"CodiesVR_OFXR";
+    // Next to the mod DLL (dxgi.dll): <game>\OFXR.
+    static constexpr const wchar_t* Folder = L"OFXR";
     enum class Status { Off, Unavailable, Loaded, Pairing, Failed };
 
     XrResult CreateInstance(const XrInstanceCreateInfo& info, XrInstance* instance);
