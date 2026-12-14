@@ -159,6 +159,9 @@ void LoadSettings() {
             legacyFrameGeneration < 0) {
             legacyFrameGeneration = kFrameGenAfw;
         }
+        if (std::strcmp(key, "afw_near") == 0 && std::isfinite(value)) {
+            s.afwNear.store(std::clamp(value, 0.0f, 2.0f));
+        }
         if (std::strcmp(key, "afw_mode") == 0 && std::isfinite(value)) {
             s.afwMode.store(std::clamp(static_cast<int>(value), 1, 3));
         }
@@ -325,6 +328,7 @@ bool SaveSettings() {
         std::fprintf(file, "frame_generation = %s\n", mode ? mode : "off");
     }
     std::fprintf(file, "afw_mode = %d\n", s.afwMode.load());
+    std::fprintf(file, "afw_near = %.3f\n", s.afwNear.load());
     std::fprintf(file, "ofxr_diagnostics = %d\n", s.ofxrDiagnostics.load() ? 1 : 0);
     std::fprintf(file, "ofxr_backend = %d\n", s.ofxrBackend.load());
     std::fprintf(file, "ofxr_scale = %d\n", s.ofxrScale.load());

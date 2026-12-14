@@ -2457,6 +2457,8 @@ void SetRenderClipPlanes(float nearPlane, float farPlane) {
         !vr12::GetSettings().afwEnabled.load()) return;
     std::lock_guard lock(g_poseMutex);
     if (!g_appliedPending) return;
+    const float nearOverride = vr12::GetSettings().afwNear.load();
+    if (nearOverride > 0.0f) nearPlane = nearOverride;
     g_applied.nearPlane = nearPlane;
     g_applied.farPlane = farPlane;
 }

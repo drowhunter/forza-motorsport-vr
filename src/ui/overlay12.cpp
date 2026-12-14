@@ -1707,6 +1707,20 @@ void DrawSettingsTab(const xr12::Stats& stats) {
             settings.afwMode.store(mode);
             vr12::SaveSettings();
         }
+        // Live: the plugin gets the near plane with every frame.
+        float nearPlane = settings.afwNear.load();
+        if (ImGui::SliderFloat("AFW depth near plane", &nearPlane, 0.0f, 1.0f,
+                               nearPlane <= 0.0f ? "from DLSS" : "%.2f")) {
+            settings.afwNear.store(nearPlane < 0.01f ? 0.0f : nearPlane);
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit()) vr12::SaveSettings();
+        if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+            ImGui::SetTooltip("The near plane AFW uses to read the depth buffer.\n"
+                              "Left end: the value the game gives DLSS (0.1).\n"
+                              "The cockpit view's own projection says 0.3. If near objects\n"
+                              "such as the steering wheel show a ghost, move this until it\n"
+                              "lines up.");
+        }
         ImGui::TextWrapped("AFW: %s", xr12::AfwStatus());
     } else if (frameGeneration == vr12::kFrameGenAfw && startedMode == vr12::kFrameGenOfxrAer) {
         ImGui::TextWrapped("AFW starts after the restart (OFXR AER is running).");

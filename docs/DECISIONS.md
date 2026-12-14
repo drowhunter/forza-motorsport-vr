@@ -201,3 +201,12 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     changes (ENGINE-NOTES "OFXR AER once-a-second hitch"), and without
     OFXR the panel no longer blinks. Rejected: rendering the HUD on the
     half-pair Present (an extra acquire outside the pair's frame).
+
+33. **AFW's depth near plane can be overridden live** (`afw_near`, VR
+    menu slider; 0 = the near plane the game gives DLSS). Headset run
+    2026-12-14 showed a transparent ghost of the steering wheel with AFW.
+    DLSS is told near 0.1 in a race, but the cockpit view's own projection
+    block says 0.3 (ENGINE-NOTES "AFW camera"); a near plane 3x too small
+    makes near objects read 3x closer and over-shifts them in the
+    cross-eye warp. Which is right is [H]; the slider lets the user line it
+    up in the headset before a fixed value is chosen.

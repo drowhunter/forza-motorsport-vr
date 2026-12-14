@@ -145,6 +145,10 @@ struct Settings {
     // eye only (cross-eye warp). 2: that eye's own previous frame only.
     // 3: both (the plugin's default).
     std::atomic<int> afwMode{3};
+    // AFW's depth near plane in game units. 0: the one the game gives DLSS
+    // (0.1 in a race). The cockpit view's own projection says 0.3; a wrong
+    // near plane misplaces near objects such as the steering wheel.
+    std::atomic<float> afwNear{0.0f};
     // OFXR AER was selected when this process started: the private layer is
     // loaded and the head tracker submits fresh left/right pairs. Startup-only.
     std::atomic<bool> ofxrEnabled{false};
