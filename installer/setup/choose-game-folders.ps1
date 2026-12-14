@@ -256,6 +256,9 @@ if ($env:FMVR_TEST_FOLDERS) {
 }
 # ASCII-safe for cmd's "for /f": UTF-8 without BOM would garble non-ASCII
 # paths; the OEM code page is what cmd reads.
-$encoding = [System.Text.Encoding]::GetEncoding([Console]::OutputEncoding.CodePage)
+# No byte-order mark: cmd would read it as part of the first folder.
+$codePage = [Console]::OutputEncoding.CodePage
+$encoding = if ($codePage -eq 65001) { New-Object System.Text.UTF8Encoding($false) }
+            else { [System.Text.Encoding]::GetEncoding($codePage) }
 [System.IO.File]::WriteAllLines($Out, [string[]]@($picked | Where-Object { $_ }), $encoding)
 exit 0
