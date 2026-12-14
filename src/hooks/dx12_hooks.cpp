@@ -1662,10 +1662,10 @@ void OnSwapChainCreated(IUnknown* pDevice, IDXGISwapChain* swapChain, const char
     if (fmvr::log::CountCall(logged) < 4) {
         DXGI_SWAP_CHAIN_DESC desc{};
         swapChain->GetDesc(&desc);
-        GVR_INFO("%s: %ux%u fmt=%d buffers=%u flags=0x%x windowed=%d swapchain=%p", via,
-                 desc.BufferDesc.Width, desc.BufferDesc.Height,
+        GVR_INFO("%s: %ux%u fmt=%d buffers=%u flags=0x%x usage=0x%x windowed=%d swapchain=%p",
+                 via, desc.BufferDesc.Width, desc.BufferDesc.Height,
                  static_cast<int>(desc.BufferDesc.Format), desc.BufferCount, desc.Flags,
-                 desc.Windowed, swapChain);
+                 static_cast<unsigned>(desc.BufferUsage), desc.Windowed, swapChain);
     }
 
     ID3D12CommandQueue* queue = nullptr;

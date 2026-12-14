@@ -310,8 +310,36 @@ Measured in xrsim races (2880x2880 render) with the mod's draw probes
   half-size and other sizes all leave the HUD. Skipping draws to targets
   whose view the mod never saw created **removes the HUD**. The game copies
   render target views between heaps (CopyDescriptors / Simple); the mod
-  now carries view info through those copies. Not yet surveyed.
+  now carries view info through those copies.
 - The loading picture (track map) is not in the 3-target UI layer either.
+
+## Race HUD, 2026-12-13 (found)
+
+Measured in xrsim races (cockpit, 2880x2880) with the draw survey (F11),
+the probes (Ctrl+F12, `tools/automation/probes.sh`) and xrsim dumps.
+
+- The race HUD is drawn as small quads (30-index draws, a few larger)
+  into a **full-size RGBA16F target with depth**, through render target
+  views the game **copied** (CopyDescriptors) from a staging heap. The
+  same target receives a full-screen 3-vertex draw through a view the game
+  created itself (the scene composite); the last draw into the backbuffer
+  (3 vertices) converts it.
+- Skipping draws to copied views removes the HUD and the car's digital
+  dashboard (a 1280x720 RGBA8 target, also copied views). Restricting it to
+  copied views of full-size RGBA16F targets removes the HUD only (probe 14).
+- Binding a texture of our own (same desc, cleared to 0 at its first bind
+  each frame) in place of those copied views (probe 15, then the split)
+  leaves the scene whole and puts the HUD in our texture: linear colour,
+  premultiplied by the game's blend, alpha written. No smear across frames
+  (timer digits checked a minute apart). The game ran on through it.
+- Ruled out on the way: render passes, ExecuteIndirect, mesh shaders,
+  bundles (none in a race frame), compute writes to the backbuffer (its
+  usage is RENDER_TARGET_OUTPUT only, 0x20), copies into the backbuffer
+  (none). The backbuffer's last draw is not followed by any HUD draw: the
+  HUD reaches the backbuffer inside that draw's source.
+- Unexplained: probe 1 (skip all draws to full-size RGBA16F targets) left
+  the HUD in place, also with per-list probe state. Probes 13-15 key on the
+  copied view instead and are consistent.
 
 ## Loading screen, 2026-12-13
 

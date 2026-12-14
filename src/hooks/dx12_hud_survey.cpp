@@ -36,6 +36,35 @@ constexpr size_t kOMSetRenderTargetsIndex = 46;
 constexpr size_t kResourceBarrierIndex = 26;
 // ID3D12GraphicsCommandList7::Barrier (enhanced barriers).
 constexpr size_t kBarrierIndex = 80;
+// ExecuteIndirect(59); ID3D12GraphicsCommandList4::BeginRenderPass(68);
+// ID3D12GraphicsCommandList6::DispatchMesh(79).
+constexpr size_t kExecuteIndirectIndex = 59;
+constexpr size_t kDispatchIndex = 14;
+constexpr size_t kExecuteBundleIndex = 27;
+using PFN_ExecuteBundle = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*,
+                                                   ID3D12GraphicsCommandList*);
+using PFN_Dispatch = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT, UINT);
+// CopyTextureRegion(16), CopyResource(17).
+constexpr size_t kCopyTextureRegionIndex = 16;
+constexpr size_t kCopyResourceIndex = 17;
+using PFN_CopyTextureRegion = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*,
+                                                       const D3D12_TEXTURE_COPY_LOCATION*, UINT,
+                                                       UINT, UINT,
+                                                       const D3D12_TEXTURE_COPY_LOCATION*,
+                                                       const D3D12_BOX*);
+using PFN_CopyResource = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12Resource*,
+                                                  ID3D12Resource*);
+constexpr size_t kBeginRenderPassIndex = 68;
+constexpr size_t kDispatchMeshIndex = 79;
+using PFN_BeginRenderPass = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList4*, UINT,
+                                                     const D3D12_RENDER_PASS_RENDER_TARGET_DESC*,
+                                                     const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC*,
+                                                     D3D12_RENDER_PASS_FLAGS);
+using PFN_ExecuteIndirect = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*,
+                                                     ID3D12CommandSignature*, UINT,
+                                                     ID3D12Resource*, UINT64, ID3D12Resource*,
+                                                     UINT64);
+using PFN_DispatchMesh = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList6*, UINT, UINT, UINT);
 
 using PFN_CreateRenderTargetView = void(STDMETHODCALLTYPE*)(ID3D12Device*, ID3D12Resource*,
                                                             const D3D12_RENDER_TARGET_VIEW_DESC*,
@@ -63,6 +92,13 @@ using PFN_CopyDescriptorsSimple = void(STDMETHODCALLTYPE*)(ID3D12Device*, UINT,
 UINT g_rtvIncrement = 0;
 VTableHook g_setTargetsHook;
 VTableHook g_drawHook;
+VTableHook g_beginRenderPassHook;
+VTableHook g_dispatchHook;
+VTableHook g_executeBundleHook;
+VTableHook g_copyTextureRegionHook;
+VTableHook g_copyResourceHook;
+VTableHook g_executeIndirectHook;
+VTableHook g_dispatchMeshHook;
 VTableHook g_drawIndexedHook;
 VTableHook g_barrierHook;
 VTableHook g_enhancedBarrierHook;
@@ -83,6 +119,7 @@ struct ViewInfo {
     UINT width = 0;
     UINT height = 0;
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    bool copied = false;  // came from CopyDescriptors(Simple)
 };
 std::map<SIZE_T, ViewInfo> g_views;
 std::vector<ID3D12Resource*> g_backbuffers;
@@ -101,19 +138,37 @@ struct Pass {
 std::vector<Pass> g_passes;
 std::map<ID3D12GraphicsCommandList*, size_t> g_currentPass;
 
-// Developer probe (Ctrl+F12 with dev_keys): skip one class of draws to see
-// which pass draws the race HUD. Draws to: 1 full-size RGBA16F targets,
-// 2 full-size RGBA8 targets, 3 targets whose view is unknown, 4 half-size
-// targets, 5 other sizes. (2026-12-13: the full-size R11G11B10 scene, its
-// 6-index draws and the 3-target UI pass do not draw it.)
+// Developer probe (Ctrl+F12 with dev_keys, 16 states): skip one class of
+// draws to see which pass draws what. Draws to: 1 full-size RGBA16F
+// targets, 2 full-size RGBA8 targets, 3 targets whose view is unknown,
+// 4 half-size targets, 5 other sizes, 6 / 7 the full-size R11G11B10 scene's
+// 6-element / other draws, 8 the backbuffer, 9 full-size targets of other
+// formats; 10 / 11 clear the backbuffer to alpha 0 / 1 before each draw into
+// it; 12 skip compute dispatches after a backbuffer bind (needs
+// g_dispatchWatch); 13 copied views; 14 copied views of full-size RGBA16F
+// targets (the race HUD); 15 redirect those to our texture (the HUD split).
 std::atomic<int> g_hudProbe{0};
-thread_local ID3D12GraphicsCommandList* t_probeList = nullptr;
-thread_local int t_probeKind = 0;
+// Each list's last bound target and its probe class.
+struct ProbeTarget {
+    int kind = 0;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+};
+std::mutex g_probeMutex;
+std::map<ID3D12GraphicsCommandList*, ProbeTarget> g_probeTargets;
+ProbeTarget ProbeOf(ID3D12GraphicsCommandList* list) {
+    std::lock_guard<std::mutex> lock(g_probeMutex);
+    const auto found = g_probeTargets.find(list);
+    return found != g_probeTargets.end() ? found->second : ProbeTarget{};
+}
 bool ProbeSkips(ID3D12GraphicsCommandList* list, UINT elements) {
     const int probe = g_hudProbe.load(std::memory_order_relaxed);
-    if (probe == 0 || list != t_probeList || t_probeKind == 0) return false;
-    (void)elements;
-    return t_probeKind == probe;
+    if (probe == 0) return false;
+    const int kind = ProbeOf(list).kind;
+    if (kind == 0) return false;
+    if (kind == 6) {  // the scene target: 6 = its 6-element draws, 7 = the rest
+        return probe == (elements == 6 ? 6 : 7);
+    }
+    return kind == probe;
 }
 
 // HUD split state. The scene texture is created at Present and used from
@@ -180,7 +235,9 @@ void CopyViews(SIZE_T destination, SIZE_T source, UINT count) {
     for (UINT i = 0; i < count; ++i) {
         const auto found = g_views.find(source + static_cast<SIZE_T>(i) * g_rtvIncrement);
         if (found != g_views.end()) {
-            g_views[destination + static_cast<SIZE_T>(i) * g_rtvIncrement] = found->second;
+            ViewInfo copy = found->second;
+            copy.copied = true;
+            g_views[destination + static_cast<SIZE_T>(i) * g_rtvIncrement] = copy;
         } else {
             g_views.erase(destination + static_cast<SIZE_T>(i) * g_rtvIncrement);
         }
@@ -221,6 +278,224 @@ void STDMETHODCALLTYPE CopyDescriptorsDetour(ID3D12Device* device, UINT destRang
         if (++dOffset >= dSize) { ++d; dOffset = 0; }
         if (++sOffset >= sSize) { ++s; sOffset = 0; }
     }
+}
+
+// Probe class of a render target view (see g_hudProbe).
+int ProbeKind(SIZE_T rtv) {
+    if (rtv == 0) return 0;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const auto found = g_views.find(rtv);
+    if (found == g_views.end()) return 3;
+    if (found->second.copied && g_hudProbe.load(std::memory_order_relaxed) == 13) return 13;
+    if (found->second.copied && g_hudProbe.load(std::memory_order_relaxed) == 14 &&
+        found->second.width == g_backbufferWidth &&
+        found->second.format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        return 14;
+    }
+    if (IsBackbuffer(found->second.resource)) return 8;
+    const ViewInfo& v = found->second;
+    const bool full = v.width == g_backbufferWidth && v.height == g_backbufferHeight;
+    if (full && v.format == DXGI_FORMAT_R16G16B16A16_FLOAT) return 1;
+    if (full && v.format == DXGI_FORMAT_R8G8B8A8_UNORM) return 2;
+    if (v.width * 2 == g_backbufferWidth) return 4;
+    if (!full) return 5;
+    if (v.format == DXGI_FORMAT_R11G11B10_FLOAT) return 6;
+    return 9;
+}
+
+void NoteProbeTargets(ID3D12GraphicsCommandList* list, SIZE_T rtv) {
+    if (g_hudProbe.load(std::memory_order_relaxed) == 0 &&
+        g_phase.load(std::memory_order_relaxed) != 1) {
+        return;
+    }
+    ProbeTarget target;
+    target.kind = ProbeKind(rtv);
+    target.rtv.ptr = rtv;
+    std::lock_guard<std::mutex> lock(g_probeMutex);
+    g_probeTargets[list] = target;
+}
+
+// Probes 10 / 11: clear the backbuffer to alpha 0 / 1 just before each draw
+// into it (in race, the game's final full-screen draw).
+void ProbeClearBeforeBlit(ID3D12GraphicsCommandList* list) {
+    const int probe = g_hudProbe.load(std::memory_order_relaxed);
+    if (probe != 10 && probe != 11) return;
+    const ProbeTarget target = ProbeOf(list);
+    if (target.kind == 8) {
+        static std::atomic<unsigned> logged{0};
+        if (log::CountCall(logged) < 3) {
+            GVR_INFO("hud probe: clearing the backbuffer before a draw");
+        }
+        const FLOAT colour[4] = {0.0f, 0.0f, 0.0f, probe == 11 ? 1.0f : 0.0f};
+        list->ClearRenderTargetView(target.rtv, colour, 0, nullptr);
+    }
+}
+
+// Draw paths besides DrawInstanced / DrawIndexedInstanced: render passes,
+// indirect draws, mesh shaders. Counted per survey frame.
+std::atomic<int> g_renderPasses{0};
+std::atomic<int> g_indirect{0};
+std::atomic<int> g_mesh{0};
+
+void STDMETHODCALLTYPE BeginRenderPassDetour(ID3D12GraphicsCommandList4* list, UINT count,
+                                             const D3D12_RENDER_PASS_RENDER_TARGET_DESC* targets,
+                                             const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC* depth,
+                                             D3D12_RENDER_PASS_FLAGS flags) {
+    const SIZE_T rtv = count >= 1 && targets != nullptr ? targets[0].cpuDescriptor.ptr : 0;
+    if (g_phase.load(std::memory_order_relaxed) == 1 && g_renderPasses.fetch_add(1) < 40) {
+        const int kind = ProbeKind(rtv);
+        GVR_INFO("hud survey: BeginRenderPass list %p, %u targets, kind %d%s", list, count, kind,
+                 depth != nullptr ? " +depth" : "");
+    }
+    g_beginRenderPassHook.Original<PFN_BeginRenderPass>()(list, count, targets, depth, flags);
+    NoteProbeTargets(list, rtv);
+}
+
+void STDMETHODCALLTYPE ExecuteIndirectDetour(ID3D12GraphicsCommandList* list,
+                                             ID3D12CommandSignature* signature, UINT maxCount,
+                                             ID3D12Resource* args, UINT64 argsOffset,
+                                             ID3D12Resource* countBuffer, UINT64 countOffset) {
+    if (g_phase.load(std::memory_order_relaxed) == 1 && g_indirect.fetch_add(1) < 40) {
+        GVR_INFO("hud survey: ExecuteIndirect list %p, max %u, probe-list kind %d", list,
+                 maxCount, ProbeOf(list).kind);
+    }
+    if (ProbeSkips(list, 0)) return;
+    g_executeIndirectHook.Original<PFN_ExecuteIndirect>()(list, signature, maxCount, args,
+                                                          argsOffset, countBuffer, countOffset);
+}
+
+// Compute dispatches on a list whose last bound target is the backbuffer
+// (probe 12 skips them).
+std::atomic<int> g_backbufferDispatches{0};
+constexpr bool g_dispatchWatch = false;  // 2026-12-13: none in a race
+void STDMETHODCALLTYPE DispatchDetour(ID3D12GraphicsCommandList* list, UINT x, UINT y, UINT z) {
+    if (g_dispatchWatch && ProbeOf(list).kind == 8) {
+        if (g_phase.load(std::memory_order_relaxed) == 1 &&
+            g_backbufferDispatches.fetch_add(1) < 20) {
+            GVR_INFO("hud survey: Dispatch %ux%ux%u on list %p after a backbuffer bind", x, y, z,
+                     list);
+        }
+        if (g_hudProbe.load(std::memory_order_relaxed) == 12) return;
+    }
+    g_dispatchHook.Original<PFN_Dispatch>()(list, x, y, z);
+}
+
+std::atomic<int> g_bundles{0};
+void STDMETHODCALLTYPE ExecuteBundleDetour(ID3D12GraphicsCommandList* list,
+                                           ID3D12GraphicsCommandList* bundle) {
+    const int kind = ProbeOf(list).kind;
+    if (g_phase.load(std::memory_order_relaxed) == 1 && g_bundles.fetch_add(1) < 40) {
+        GVR_INFO("hud survey: ExecuteBundle %p on list %p, target kind %d", bundle, list, kind);
+    }
+    const int probe = g_hudProbe.load(std::memory_order_relaxed);
+    if (probe != 0 && (kind == probe || (kind == 6 && probe == 7))) return;
+    g_executeBundleHook.Original<PFN_ExecuteBundle>()(list, bundle);
+}
+
+void STDMETHODCALLTYPE DispatchMeshDetour(ID3D12GraphicsCommandList6* list, UINT x, UINT y,
+                                          UINT z) {
+    if (g_phase.load(std::memory_order_relaxed) == 1 && g_mesh.fetch_add(1) < 40) {
+        GVR_INFO("hud survey: DispatchMesh list %p, %ux%ux%u", list, x, y, z);
+    }
+    if (ProbeSkips(reinterpret_cast<ID3D12GraphicsCommandList*>(list), 0)) return;
+    g_dispatchMeshHook.Original<PFN_DispatchMesh>()(list, x, y, z);
+}
+
+void LogCopyToBackbuffer(const char* what, ID3D12GraphicsCommandList* list,
+                         ID3D12Resource* destination, ID3D12Resource* source) {
+    if (g_phase.load(std::memory_order_relaxed) != 1) return;
+    bool backbuffer = false;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        backbuffer = IsBackbuffer(destination);
+    }
+    if (!backbuffer || source == nullptr) return;
+    const D3D12_RESOURCE_DESC desc = source->GetDesc();
+    GVR_INFO("hud survey: %s into the BACKBUFFER on list %p from %p %llux%u fmt %d", what, list,
+             source, static_cast<unsigned long long>(desc.Width), desc.Height,
+             static_cast<int>(desc.Format));
+}
+
+void STDMETHODCALLTYPE CopyTextureRegionDetour(ID3D12GraphicsCommandList* list,
+                                               const D3D12_TEXTURE_COPY_LOCATION* destination,
+                                               UINT x, UINT y, UINT z,
+                                               const D3D12_TEXTURE_COPY_LOCATION* source,
+                                               const D3D12_BOX* box) {
+    if (destination != nullptr && source != nullptr) {
+        LogCopyToBackbuffer("CopyTextureRegion", list, destination->pResource, source->pResource);
+    }
+    g_copyTextureRegionHook.Original<PFN_CopyTextureRegion>()(list, destination, x, y, z, source,
+                                                              box);
+}
+
+void STDMETHODCALLTYPE CopyResourceDetour(ID3D12GraphicsCommandList* list,
+                                          ID3D12Resource* destination, ID3D12Resource* source) {
+    LogCopyToBackbuffer("CopyResource", list, destination, source);
+    g_copyResourceHook.Original<PFN_CopyResource>()(list, destination, source);
+}
+
+// The race HUD split (ENGINE-NOTES "Race HUD"): the game draws its race HUD
+// into the full-size RGBA16F target that also holds the scene, through
+// render target views it copied from a staging heap; the scene composite
+// uses the view it created. Binds of those copied views go to a texture of
+// ours instead (cleared at its first bind each frame), which becomes the HUD
+// panel. Active while the headset wants a HUD split, or under probe 15.
+std::atomic<bool> g_redirectWanted{false};
+bool g_redirectUsedThisFrame = false;
+bool g_redirectFramePending = false;
+ID3D12Resource* g_redirectTexture = nullptr;
+ID3D12DescriptorHeap* g_redirectHeap = nullptr;
+std::atomic<UINT64> g_presentCount{0};
+UINT64 g_redirectClearedAt = ~0ull;
+bool RedirectTarget(ID3D12GraphicsCommandList* list, SIZE_T rtv,
+                    D3D12_CPU_DESCRIPTOR_HANDLE* ours, bool* clear) {
+    const int probe = g_hudProbe.load(std::memory_order_relaxed);
+    if (probe != 15 && (probe != 0 || !g_redirectWanted.load(std::memory_order_relaxed))) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const auto found = g_views.find(rtv);
+    if (found == g_views.end() || !found->second.copied ||
+        found->second.width != g_backbufferWidth ||
+        found->second.format != DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        return false;
+    }
+    if (g_redirectTexture == nullptr) {
+        ID3D12Device* device = nullptr;
+        if (FAILED(list->GetDevice(IID_PPV_ARGS(&device)))) return false;
+        D3D12_RESOURCE_DESC desc = found->second.resource->GetDesc();
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_CLEAR_VALUE clearValue{};
+        clearValue.Format = desc.Format;
+        D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
+        heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        heapDesc.NumDescriptors = 1;
+        const bool ok =
+            SUCCEEDED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                      D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                      &clearValue,
+                                                      IID_PPV_ARGS(&g_redirectTexture))) &&
+            SUCCEEDED(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_redirectHeap)));
+        if (ok) {
+            // Past our hook: it takes g_mutex, which is held here.
+            g_createRtvHook.Original<PFN_CreateRenderTargetView>()(
+                device, g_redirectTexture, nullptr,
+                g_redirectHeap->GetCPUDescriptorHandleForHeapStart());
+        }
+        device->Release();
+        GVR_INFO("hud split: race HUD texture %llux%u %s",
+                 static_cast<unsigned long long>(desc.Width), desc.Height, ok ? "made" : "FAILED");
+        if (!ok) return false;
+    }
+    if (g_redirectHeap == nullptr) return false;
+    *ours = g_redirectHeap->GetCPUDescriptorHandleForHeapStart();
+    const UINT64 frame = g_presentCount.load(std::memory_order_relaxed);
+    *clear = g_redirectClearedAt != frame;
+    g_redirectClearedAt = frame;
+    g_redirectUsedThisFrame = true;
+    return true;
 }
 
 void STDMETHODCALLTYPE OMSetRenderTargetsDetour(ID3D12GraphicsCommandList* list, UINT count,
@@ -277,31 +552,20 @@ void STDMETHODCALLTYPE OMSetRenderTargetsDetour(ID3D12GraphicsCommandList* list,
         }
     }
 
-    g_setTargetsHook.Original<PFN_OMSetRenderTargets>()(list, count, targets, singleRange, depth);
-    if (g_hudProbe.load(std::memory_order_relaxed) != 0) {
-        int kind = 0;
-        if (count >= 1 && targets != nullptr) {
-            std::lock_guard<std::mutex> lock(g_mutex);
-            const auto found = g_views.find(targets[0].ptr);
-            if (found == g_views.end()) {
-                kind = 3;
-            } else if (!IsBackbuffer(found->second.resource)) {
-                const ViewInfo& v = found->second;
-                const bool full = v.width == g_backbufferWidth && v.height == g_backbufferHeight;
-                if (full && v.format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
-                    kind = 1;
-                } else if (full && v.format == DXGI_FORMAT_R8G8B8A8_UNORM) {
-                    kind = 2;
-                } else if (v.width * 2 == g_backbufferWidth) {
-                    kind = 4;
-                } else if (!full) {
-                    kind = 5;
-                }
-            }
+    D3D12_CPU_DESCRIPTOR_HANDLE redirected{};
+    bool clearRedirect = false;
+    if (count == 1 && targets != nullptr &&
+        RedirectTarget(list, targets[0].ptr, &redirected, &clearRedirect)) {
+        g_setTargetsHook.Original<PFN_OMSetRenderTargets>()(list, 1, &redirected, TRUE, depth);
+        if (clearRedirect) {
+            const FLOAT transparent[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            list->ClearRenderTargetView(redirected, transparent, 0, nullptr);
         }
-        t_probeList = list;
-        t_probeKind = kind;
+    } else {
+        g_setTargetsHook.Original<PFN_OMSetRenderTargets>()(list, count, targets, singleRange,
+                                                            depth);
     }
+    NoteProbeTargets(list, count >= 1 && targets != nullptr ? targets[0].ptr : 0);
     if (ShaderHunterCapturing()) {
         bool scene = false;
         if (count >= 1 && depth != nullptr && targets != nullptr) {
@@ -349,6 +613,7 @@ void STDMETHODCALLTYPE DrawInstancedDetour(ID3D12GraphicsCommandList* list, UINT
     if (ShaderHunterOnDraw(list, vertices) || ProbeSkips(list, vertices)) {
         return;
     }
+    ProbeClearBeforeBlit(list);
     if (g_phase.load(std::memory_order_relaxed) == 1) {
         RecordDraw(list, vertices, instances);
     }
@@ -361,6 +626,7 @@ void STDMETHODCALLTYPE DrawIndexedInstancedDetour(ID3D12GraphicsCommandList* lis
     if (ShaderHunterOnDraw(list, indices) || ProbeSkips(list, indices)) {
         return;
     }
+    ProbeClearBeforeBlit(list);
     if (g_phase.load(std::memory_order_relaxed) == 1) {
         RecordDraw(list, indices, instances);
     }
@@ -384,9 +650,10 @@ void WriteReport() {
                 break;
             }
         }
-        GVR_INFO("hud survey: #%03zu list %p -> %s%p %ux%u fmt %d x%u%s  %u draws, %llu elements; "
+        GVR_INFO("hud survey: #%03zu list %p -> %s%s%p %ux%u fmt %d x%u%s  %u draws, %llu elements; "
                  "first:%s",
-                 i, pass.list, pass.backbuffer ? "BACKBUFFER " : "", pass.target.resource,
+                 i, pass.list, pass.backbuffer ? "BACKBUFFER " : "",
+                 pass.target.copied ? "copied " : "", pass.target.resource,
                  pass.target.width, pass.target.height, static_cast<int>(pass.target.format),
                  pass.targetCount, pass.hasDepth ? " +depth" : "", pass.draws,
                  static_cast<unsigned long long>(pass.elements), first);
@@ -582,6 +849,22 @@ bool InstallHudSurveyHooks(ID3D12Device* device) {
             const bool hooked = g_enhancedBarrierHook.Install(
                 list7, kBarrierIndex, reinterpret_cast<void*>(&BarrierDetour));
             GVR_INFO("hud split: enhanced barriers %s", hooked ? "hooked" : "NOT hooked");
+            const bool more =
+                g_dispatchHook.Install(list7, kDispatchIndex,
+                                       reinterpret_cast<void*>(&DispatchDetour)) &&
+                g_executeBundleHook.Install(list7, kExecuteBundleIndex,
+                                            reinterpret_cast<void*>(&ExecuteBundleDetour)) &&
+                g_copyTextureRegionHook.Install(list7, kCopyTextureRegionIndex,
+                                                reinterpret_cast<void*>(&CopyTextureRegionDetour)) &&
+                g_copyResourceHook.Install(list7, kCopyResourceIndex,
+                                           reinterpret_cast<void*>(&CopyResourceDetour)) &&
+                g_beginRenderPassHook.Install(list7, kBeginRenderPassIndex,
+                                              reinterpret_cast<void*>(&BeginRenderPassDetour)) &&
+                g_executeIndirectHook.Install(list7, kExecuteIndirectIndex,
+                                              reinterpret_cast<void*>(&ExecuteIndirectDetour)) &&
+                g_dispatchMeshHook.Install(list7, kDispatchMeshIndex,
+                                           reinterpret_cast<void*>(&DispatchMeshDetour));
+            GVR_INFO("hud survey: render pass / indirect / mesh hooks %s", more ? "on" : "FAILED");
             list7->Release();
         } else {
             GVR_INFO("hud split: no ID3D12GraphicsCommandList7");
@@ -600,16 +883,17 @@ void RequestHudSurvey() {
 }
 
 void CycleHudProbe() {
-    const int next = (g_hudProbe.load() + 1) % 6;
+    const int next = (g_hudProbe.load() + 1) % 16;
     g_hudProbe.store(next);
     GVR_INFO("hud probe: %d", next);
 }
 
 void* TakeHudTexture() {
     std::lock_guard<std::mutex> lock(g_mutex);
-    const bool pending = g_hudFramePending;
-    g_hudFramePending = false;
-    return pending ? g_hudTexture : nullptr;
+    const bool redirected = g_redirectFramePending && g_redirectTexture != nullptr;
+    g_redirectFramePending = false;
+    g_hudFramePending = false;  // the 3-target UI layer split is off (kUiLayerSplit)
+    return redirected ? g_redirectTexture : nullptr;
 }
 
 void* TakeSplitSceneTexture(bool* fullScreenUi) {
@@ -634,6 +918,9 @@ void SplitOnPresent(IDXGISwapChain* swapChain) {
     g_uiBindsThisFrame = 0;
     g_hudFramePending = g_hudDoneThisFrame;
     g_hudDoneThisFrame = false;
+    g_redirectFramePending = g_redirectUsedThisFrame;
+    g_redirectUsedThisFrame = false;
+    g_redirectWanted.store(wanted);
     // Off: the 3-target pass's RGBA8 target turned out not to hold the race
     // HUD (2026-12-13, xrsim: the HUD stayed in the picture and the layer
     // held a few cockpit details). The race HUD goes to a target whose view
@@ -697,6 +984,7 @@ void SplitOnPresent(IDXGISwapChain* swapChain) {
 }  // namespace
 
 void HudSurveyOnPresent(IDXGISwapChain* swapChain) {
+    g_presentCount.fetch_add(1, std::memory_order_relaxed);
     SplitOnPresent(swapChain);
     const int phase = g_phase.load(std::memory_order_relaxed);
     if (phase == 0) {
@@ -705,6 +993,10 @@ void HudSurveyOnPresent(IDXGISwapChain* swapChain) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (phase == 1) {
         WriteReport();
+        GVR_INFO("hud survey: %d render passes, %d indirect draws, %d mesh dispatches, %d "
+                 "dispatches after a backbuffer bind, %d bundles",
+                 g_renderPasses.exchange(0), g_indirect.exchange(0), g_mesh.exchange(0),
+                 g_backbufferDispatches.exchange(0), g_bundles.exchange(0));
         g_passes.clear();
         g_currentPass.clear();
     } else {

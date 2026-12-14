@@ -34,9 +34,10 @@ bool InstallHudSurveyHooks(ID3D12Device* device);
 // targets and binds the backbuffer again.
 void* TakeSplitSceneTexture(bool* fullScreenUi);
 
-// Forza: the HUD the game drew into its own UI target this frame (taken out
-// of the picture, so the backbuffer holds the scene alone), in COPY_DEST
-// state, or null. Call once per Present, after HudSurveyOnPresent.
+// Forza: the race HUD the game drew this frame, redirected out of the
+// picture into a texture of ours (RGBA16F, linear, premultiplied, real
+// alpha; RENDER_TARGET state, leave it there), or null. The backbuffer then
+// holds the scene alone. Call once per Present, after HudSurveyOnPresent.
 void* TakeHudTexture();
 
 // Developer: next draw-skipping probe (see dx12_hud_survey.cpp).

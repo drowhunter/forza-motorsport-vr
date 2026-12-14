@@ -31,6 +31,17 @@ VsOut VsMain(uint id : SV_VertexID) {
 }
 
 float4 PsMain(VsOut i) : SV_Target {
+#ifdef LINEAR_ALPHA
+    // Forza's race HUD, drawn into a cleared RGBA16F texture: linear colour,
+    // premultiplied by the blend, and its own alpha.
+    float4 t = hud.SampleLevel(pointSampler, i.uv, 0);
+    float3 c = saturate(t.rgb);
+    float a = saturate(t.a);
+#ifndef SRGB_TARGET
+    c = pow(c, 1.0 / 2.2);
+#endif
+    return float4(c, a);
+#else
 #ifdef INVERSE_ALPHA
     // Forza's UI layer: colour premultiplied, alpha = how much of the scene
     // shows through (final = scene * a + colour).
@@ -45,6 +56,7 @@ float4 PsMain(VsOut i) : SV_Target {
     c = pow(c, 2.2);
 #endif
     return float4(c, a);
+#endif
 }
 )hlsl";
 
@@ -52,9 +64,13 @@ bool IsSrgb(DXGI_FORMAT format) {
     return format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 }
 
-ID3DBlob* Compile(const char* entry, const char* target, bool srgb, bool inverseAlpha = false) {
+ID3DBlob* Compile(const char* entry, const char* target, bool srgb,
+                  HudAlphaPass::Source source = HudAlphaPass::Source::kBrightness) {
+    const char* mode = source == HudAlphaPass::Source::kInverseAlpha  ? "INVERSE_ALPHA"
+                       : source == HudAlphaPass::Source::kLinearAlpha ? "LINEAR_ALPHA"
+                                                                      : "BRIGHTNESS_ALPHA";
     const D3D_SHADER_MACRO macros[] = {{srgb ? "SRGB_TARGET" : "LINEAR_TARGET", "1"},
-                                       {inverseAlpha ? "INVERSE_ALPHA" : "BRIGHTNESS_ALPHA", "1"},
+                                       {mode, "1"},
                                        {nullptr, nullptr}};
     ID3DBlob* code = nullptr;
     ID3DBlob* errors = nullptr;
@@ -114,7 +130,7 @@ bool HudAlphaPass::EnsurePipeline(ID3D12Device* device, DXGI_FORMAT targetFormat
     }
 
     ID3DBlob* vs = Compile("VsMain", "vs_5_0", IsSrgb(targetFormat));
-    ID3DBlob* ps = Compile("PsMain", "ps_5_0", IsSrgb(targetFormat), inverseAlpha_);
+    ID3DBlob* ps = Compile("PsMain", "ps_5_0", IsSrgb(targetFormat), source_);
     bool ok = false;
     if (vs != nullptr && ps != nullptr) {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};

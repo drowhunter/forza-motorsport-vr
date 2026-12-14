@@ -1,0 +1,12 @@
+#!/bin/bash
+# race.sh ["<ini lines>"] -- launch with the current build and drive to a standing
+# start; waits for the title screen instead of a fixed time.
+S="$(cd "$(dirname "$0")" && pwd)"; K="python $S/key.py"
+V="python /c/Users/tj/.claude/skills/vr-mod/scripts/vrmod.py"; G="/z/SteamLibrary/steamapps/common/Forza Motorsport"
+tasklist | grep -qi forza_steamworks && { echo "game already running"; exit 1; }
+$S/trial.sh "${1:-dev_keys = 1\n}" 10 2>/dev/null | head -1
+for i in $(seq 1 60); do grep -q "GetDisplayModeList" "$G/forzavr.log" && break; sleep 5; done
+sleep 30
+set -e; $K enter; sleep 10; $K down,enter; sleep 3; $K down,down,down,enter; sleep 5; $K enter; sleep 5
+$K down,enter; sleep 5; python $S/event.py; $K enter; sleep 3; $K enter; sleep 80; $K enter; sleep 30
+$V game shot route_end

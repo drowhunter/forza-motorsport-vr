@@ -18,6 +18,22 @@ def press(name, hold):
     e = VK[name]; vk, sc = e[0], e[1]; ext = 1 if len(e) > 2 else 0
     u.keybd_event(vk, sc, ext, 0); time.sleep(hold); u.keybd_event(vk, sc, ext | 2, 0)
     for m in reversed(mods): u.keybd_event(MOD[m][0], MOD[m][1], 2, 0)
+def game_in_front():
+    # Refuse to type into anything but the game (keys once went to the user's window).
+    h = u.GetForegroundWindow(); pid = wintypes.DWORD()
+    u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    k = ctypes.WinDLL("kernel32"); q = k.OpenProcess(0x1000, False, pid.value)
+    buf = ctypes.create_unicode_buffer(520); n = wintypes.DWORD(520)
+    ok = q and k.QueryFullProcessImageNameW(q, 0, buf, ctypes.byref(n))
+    if q: k.CloseHandle(q)
+    return bool(ok) and buf.value.lower().endswith("forza_steamworks_release_final.exe")
 hold = float(sys.argv[2]) if len(sys.argv) > 2 else 0.3
 for k in sys.argv[1].split(","):
+    if not game_in_front():
+        import subprocess
+        subprocess.run([sys.executable, "C:/Users/tj/.claude/skills/vr-mod/scripts/vrmod.py", "game", "focus"],
+                       cwd="D:/Modding/ForzaMotorSportVR", capture_output=True)
+        time.sleep(0.5)
+    if not game_in_front():
+        sys.exit("key.py: the game is not the foreground window; keys not sent")
     press(k.strip().lower(), hold); time.sleep(0.9)

@@ -142,3 +142,15 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     forzavr.ini, or the Debug tab's "Write forzavr.log", from the next
     start). Debug builds log by default. With the log off nothing is
     formatted. Test launches (`trial.sh`) write `log = 1`.
+
+27. **Race HUD split by redirecting the game's own HUD draws** (not by
+    copying a finished UI layer). While the headset is in an immersive
+    race and the HUD mode is panel or hidden, binds of copied render target
+    views of full-size RGBA16F targets are replaced by a view of the mod's
+    own texture, cleared at its first bind each frame. The eye images then
+    have no HUD and the panel shows the HUD with the game's own alpha
+    (shader mode `kLinearAlpha`: linear to sRGB, premultiplied). Only
+    OMSetRenderTargets arguments change (vtable hook); no game code is
+    patched. The panel swapchain is RGBA8 whatever the HUD texture's
+    format. Menus and pause keep the earlier path. Rejected: the 3-target
+    RGBA8 UI layer (not the HUD, decision kept off by `kUiLayerSplit`).

@@ -219,7 +219,7 @@ struct Tracker {
     Chain chains[kChainCount];
     Microsoft::WRL::ComPtr<ID3D12Resource> optiOverlayInFlight;
     HudAlphaPass hudAlphaPass;
-    HudAlphaPass hudLayerPass{true};
+    HudAlphaPass hudLayerPass{HudAlphaPass::Source::kLinearAlpha};
     AfwPlugin afwPlugin;
     Microsoft::WRL::ComPtr<ID3D12CommandAllocator> afwRestoreAllocator;
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> afwRestoreList;
@@ -754,11 +754,15 @@ struct Tracker {
         return drawn;
     }
 
-    // Forza's HUD layer (in COPY_DEST, left in it) into the HUD swapchain,
-    // with its inverted alpha turned the right way round.
+    // Forza's race HUD (hooks12::TakeHudTexture, in RENDER_TARGET, left in
+    // it) into the HUD swapchain.
     bool RenderHudLayer(ID3D12Resource* hud, Chain& chain) {
         bool drawn = false;
-        if (EnsureCopyObjects() && EnsureSwapchain(chain, hud->GetDesc())) {
+        // The pass draws into the panel, so the panel takes an 8-bit format
+        // whatever the HUD texture's (RGBA16F) is.
+        D3D12_RESOURCE_DESC panelDesc = hud->GetDesc();
+        panelDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        if (EnsureCopyObjects() && EnsureSwapchain(chain, panelDesc)) {
             uint32_t index = 0;
             XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
             wait.timeout = XR_INFINITE_DURATION;
@@ -771,7 +775,7 @@ struct Tracker {
                     allocator->Reset();
                     list->Reset(allocator, nullptr);
                     drawn = hudLayerPass.Record(g_device, list, hud, chain.images[index].texture,
-                                                chain.format, D3D12_RESOURCE_STATE_COPY_DEST);
+                                                chain.format, D3D12_RESOURCE_STATE_RENDER_TARGET);
                     list->Close();
                     if (drawn) {
                         ID3D12CommandList* lists[] = {list};

@@ -3,7 +3,15 @@
 Run from the repository root with `VRMOD_PROFILE` set to `vrmod.json` when
 importing the skill's `camfind` modules directly.
 
-- `key.py KEY[,KEY...]` - scan-coded key presses to the foreground window.
+- `key.py KEY[,KEY...]` - scan-coded key presses to the game window. It
+  refocuses the game once and refuses (exit 1) if the game is still not
+  in front, so keys never land in another program.
+- `race.sh ["<ini lines>"]` - launch the current build (via `trial.sh`),
+  wait for the display start, drive to a standing start, screenshot.
+- `probes.sh FIRST LAST` - in a race with `dev_keys = 1`: step the HUD draw
+  probe (Ctrl+F12) through FIRST..LAST with a screenshot each
+  (`build/camfind/shots/probeN.png`), then back to 0. Probe meanings:
+  `src/hooks/dx12_hud_survey.cpp`, g_hudProbe.
   The menus take the keyboard (Enter, Esc, arrows). Once the virtual pad has
   been used in a race, the race listens to the pad only (`vrmod.py pad ...`).
 - `event.py` - on the Quick Event screen: Timed Race, long timer, 0 Drivatars.

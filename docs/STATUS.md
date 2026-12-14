@@ -22,7 +22,7 @@ _Last updated: 2026-12-12 (pad block, overlay pad navigation, F10 stall, pause m
 | PDAFWPlugin.dll | Copied to the game folder (`THIRD_PARTY\PureDarkAFW`, same file as GridVR's); AFW checkbox needs DLSS on | [S] file; [H] pending |
 | AFW camera base matrix | Not wired for Forza | - |
 | Render size for the headset | **Virtual window** (DECISIONS 19): the game is told its window and display are the render size (window queries, WM_SIZE, current display mode, DXGI mode list); it chooses that size itself at start-up and renders the headset's shape (xrsim: 3920x2880, 108.1 x 90.7 degrees, eye dump correct). The real window stays `window_size` wide. Size fixed per session: changes in the overlay dropdown (DECISIONS 22) apply at the next start | [S] xrsim; [H] pending |
-| HUD split | **Not working yet.** The race HUD is drawn to a render target whose view the game copies between descriptor heaps; the mod now follows those copies (not yet tested in a race). The 3-target RGBA8 "UI layer" holds something else; its split is switched off (ENGINE-NOTES "HUD, 2026-12-13") | [S] probes |
+| HUD split | **Works in xrsim.** In an immersive race the game's race HUD draws (copied views of its full-size RGBA16F target) go to a texture of the mod's; the eyes get the scene without HUD, the HUD panel (mode 1) gets the HUD with its real alpha, mode 2 hides it. Menus and pause keep the old path (virtual screen). ENGINE-NOTES "Race HUD" | [S] xrsim eye and layer dumps; [H] pending |
 | Seat buttons and hotkeys | Settings tab: Forward/Back, Up/Down, Right/Left, 1 cm a step, repeat while held; Hotkeys tab: Ctrl+Up/Down, Ctrl+Right/Left, Alt+Up/Down (modifier keys only with the game in front) | Built; [S] not run, [H] pending |
 | Loading screen | A new main view counts only once 6 s old (the next race's cockpit is rendered behind its loading screen) | [S] xrsim: no immersive blip at load |
 | Log | Off in release builds unless `log = 1` (DECISIONS 26; xrsim: no file without it, written with it). Limited logs can no longer wrap (5 fps and a 9 GB log after 25 min in run 7); the log stops at 100 MB | [S] |
@@ -59,9 +59,13 @@ the mod has set the game to windowed with motion blur off
   calls and logged every call (9.3 GB log). Fixed [S]. Loading screen
   head locked for a moment (Fujimi Kaido): fixed by the view-age rule [S].
   HUD in the head-locked corners, panel sliders without effect: the HUD
-  split never ran (no HUD pass found); still open.
-- Race HUD: see the HUD split row. Until it works the HUD stays in the
-  picture's corners whatever the HUD mode.
+  split never ran (no HUD pass found). Split found 2026-12-13 [S]; needs
+  the headset.
+- The race HUD panel spans the game's whole picture (2880x2880): the
+  corner elements sit at the panel's edges. Panel width / distance /
+  height sliders now apply; default size not yet tuned [H].
+- The HUD panel texture is copied at Present on the present queue; the
+  game records on three direct queues. No tearing seen in xrsim.
 - The pause marker field briefly holds other values during a race (12 and
   49 ms seen); it must stay set 250 ms to count. Photo mode and replays
   not yet checked.
@@ -77,7 +81,6 @@ the mod has set the game to windowed with motion blur off
 
 ## Next
 
-1. [S] HUD split: survey a race with the descriptor-copy tracking, find the
-   HUD's target, split it (probe 3 removes the HUD, ENGINE-NOTES).
-2. [S] Seat buttons and hotkeys in the game.
-3. [H] Headset run 8 (HEADSET-TESTS round 4).
+1. [S] Seat buttons and hotkeys in the game.
+2. [H] Headset run 8 (HEADSET-TESTS round 4): HUD panel, seat, frame rate.
+3. [H] HUD panel default size and distance from the user's run.

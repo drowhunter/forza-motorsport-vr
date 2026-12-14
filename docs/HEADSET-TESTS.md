@@ -88,7 +88,12 @@ Afterwards, please send `forzavr.log` from the game folder.
    buttons move your view the right way, 1 cm a click?
 4. With the game in front: do Ctrl+Up / Ctrl+Down, Ctrl+Right / Ctrl+Left
    and Alt+Up / Alt+Down do the same? Does the game also react to them?
-5. The race HUD is still in the corners (not fixed yet): no need to judge.
+5. In a race, with HUD mode "panel": is the HUD gone from the
+   head-locked corners and shown on a panel in front of you instead?
+6. Do the HUD width, distance and height sliders move and resize that
+   panel? Which values do you like (they will become the defaults)?
+7. HUD mode "hidden": is the race HUD gone completely? Pause menu still
+   readable on the menu screen?
 
 Afterwards, please send `forzavr.log` from the game folder (written only
 with `log = 1` in forzavr.ini, set for these tests).

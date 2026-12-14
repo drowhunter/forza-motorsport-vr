@@ -17,10 +17,12 @@ namespace fmvr::xr12 {
 // One instance, used from the present thread only.
 class HudAlphaPass {
 public:
-    // inverseAlpha: the source carries its own alpha as "scene shows
-    // through" (Forza's UI layer); the pass writes 1 - a instead of
-    // inventing alpha from brightness.
-    explicit HudAlphaPass(bool inverseAlpha = false) : inverseAlpha_(inverseAlpha) {}
+    enum class Source {
+        kBrightness,    // HUD over black, no alpha: alpha from brightness
+        kInverseAlpha,  // alpha is "scene shows through" (Forza's 3-target UI layer)
+        kLinearAlpha,   // linear premultiplied colour with real alpha (Forza's race HUD)
+    };
+    explicit HudAlphaPass(Source source = Source::kBrightness) : source_(source) {}
 
     // Records the pass on `list`. `backbuffer` must be in the PRESENT state
     // and is left in it; `target` must be in RENDER_TARGET and is left in it.
@@ -43,7 +45,7 @@ private:
     ID3D12Resource* copy_ = nullptr;
     D3D12_RESOURCE_DESC copyDesc_{};
     bool failed_ = false;
-    bool inverseAlpha_ = false;
+    Source source_ = Source::kBrightness;
 };
 
 }  // namespace fmvr::xr12
