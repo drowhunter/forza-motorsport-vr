@@ -460,3 +460,14 @@ active. [S] log + xrsim eye dump; picture quality [H].
 - [S] Each `drive:\.GamingRoot` names the Xbox app's install folder:
   "RGBX", a 4-byte version, then the folder as NUL-terminated UTF-16
   (`XboxGames` here).
+- [H]/[S] Game Pass headset run (2026-12-14): stayed on the virtual
+  screen in the race, flicking into VR every ~2 s; pause menu large and
+  head-locked; VR menu showed DLSS 1280x720 -> 1920x1080. Log: the game
+  resized its swapchain to 1920x1080 (its own windowed resolution; the mod
+  substitutes the render size 3952x2904 for the swapchain, but the game's
+  targets follow its setting), main view aspect 1.778, so the cockpit FOV
+  capped at 72 degrees and the cockpit test failed. The Steam copy avoids
+  this because the mod writes its resolution into UserConfigSelections.
+  Fix to try: set the game's Video > Resolution to the render size (the
+  mode list reports it in place of the desktop size); the VR menu now says
+  so when DLSS's output differs from the swapchain.

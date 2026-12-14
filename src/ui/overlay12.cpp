@@ -1518,6 +1518,17 @@ void DrawRenderSize(const xr12::Stats& stats) {
             ? 100.0f * static_cast<float>(upscale.inputWidth) / upscale.outputWidth : 0.0f;
         ImGui::Text("DLSS renders %u x %u (%.0f%%), upscaled to %u x %u", upscale.inputWidth,
                     upscale.inputHeight, percent, upscale.outputWidth, upscale.outputHeight);
+        // The game renders at its own resolution setting. The Steam copy's is
+        // set by the mod; the Game Pass copy's has to be set in the game.
+        if (stats.width != 0 &&
+            (upscale.outputWidth != stats.width || upscale.outputHeight != stats.height)) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.3f, 1.0f));
+            ImGui::TextWrapped("The game renders at %u x %u instead of %u x %u: in the game's "
+                               "Video settings set Display mode Windowed and Resolution %u x %u.",
+                               upscale.outputWidth, upscale.outputHeight, stats.width,
+                               stats.height, stats.width, stats.height);
+            ImGui::PopStyleColor();
+        }
     }
     if (current != 0 &&
         (static_cast<unsigned>(RenderWidthFor(current, stats)) != stats.width ||
