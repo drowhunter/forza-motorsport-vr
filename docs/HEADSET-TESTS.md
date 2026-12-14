@@ -116,3 +116,8 @@ runtime's motion smoothing.
 4. Compared with Frame generation off: smoother, the same, or worse?
 
 Afterwards, please send `forzavr.log` from the game folder.
+
+Also in round 5 (AFW, needs DLSS on in the game's video options): VR menu
+Frame generation > AFW. Does the menu say "active"? In a race, does the
+other eye look right (no doubled or smeared edges around the A-pillars,
+mirrors and wheel)? Smoother than Frame generation off?

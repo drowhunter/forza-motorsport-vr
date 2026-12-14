@@ -356,3 +356,12 @@ at 4608x3696, alternate-eye: game source 60 fps, fresh pairs 30 fps,
 provider ready=1, errors 0, frames ended 30/s with a projection layer and
 the HUD quad. Pause switches to the virtual-screen quad and back without
 resets. [S] log + xrsim dumps; how generated frames look is [H].
+
+## AFW camera, 2026-12-14 (xrsim)
+
+The slot-40 view is rigid (axes unit length); the inverted camera position
+in a Free Play race was (517.5, 324.1, 20.8) game units. DLSS in a race:
+near 0.1, far 65504, depth inverted (the main view's own projection block
+at +0xA0 has near 0.3, far 65504). With the camera recorded, AFW loads,
+runs mode 3 at 4608x3696 with motion scale (-4608, -3696) and reports
+active. [S] log + xrsim eye dump; picture quality [H].

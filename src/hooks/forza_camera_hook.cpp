@@ -14,6 +14,7 @@
 #include "memory/dx12_camera_transform.h"
 #include "openxr/xr_head_tracker.h"
 #include "hooks/forza_fov.h"
+#include "integrations/upscaler_guides.h"
 #include "vr12_settings.h"
 
 namespace fmvr::forza {
@@ -421,6 +422,59 @@ bool SeamPose(XrPosef* pose) {
     return true;
 }
 
+// AFW needs the camera the eye was rendered from, before the head pose:
+// camera-to-world with rows right, up, backward and the position, in game
+// units (xr12::SetRenderCameraBase, the GridLegendsVR convention). The seam's
+// view matrix V is world-to-view in row-vector form with a left-handed view
+// (+z forward), so view axis k in the world is column k of V, backward is
+// minus the forward column, and the position solves p * R + t = 0.
+// False when V is not a rigid transform.
+bool CameraBase(const float* view, float* base) {
+    for (int i = 0; i < 16; ++i) {
+        if (!std::isfinite(view[i])) return false;
+    }
+    float axes[3][3];
+    for (int k = 0; k < 3; ++k) {
+        for (int i = 0; i < 3; ++i) axes[k][i] = view[i * 4 + k];
+        const float length = std::sqrt(axes[k][0] * axes[k][0] + axes[k][1] * axes[k][1] +
+                                       axes[k][2] * axes[k][2]);
+        if (std::fabs(length - 1.0f) > 1e-2f) return false;
+    }
+    std::memset(base, 0, 16 * sizeof(float));
+    for (int i = 0; i < 3; ++i) {
+        base[0 + i] = axes[0][i];
+        base[4 + i] = axes[1][i];
+        base[8 + i] = -axes[2][i];
+        base[12 + i] = -(view[12] * view[i * 4 + 0] + view[13] * view[i * 4 + 1] +
+                         view[14] * view[i * 4 + 2]);
+    }
+    base[15] = 1.0f;
+    return true;
+}
+
+// Hands AFW the pre-head camera and the clip planes DLSS was given (the depth
+// buffer's planes) for the eye just acquired. Without these the head tracker
+// drops every captured depth / motion-vector set.
+void RecordAfwCamera(const float* view) {
+    if (!vr12::GetSettings().afwEnabled.load() || mem::CameraTestKeys() != 0) return;
+    float base[16];
+    if (!CameraBase(view, base)) {
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true)) GVR_WARN("camera: view matrix not rigid; AFW camera skipped");
+        return;
+    }
+    xr12::SetRenderCameraBase(base);
+    guides::DlssCamera dlss;
+    if (guides::LastDlssCamera(&dlss)) {
+        xr12::SetRenderClipPlanes(dlss.nearPlane, dlss.farPlane);
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true)) {
+            GVR_INFO("camera: AFW camera recorded (position %.2f %.2f %.2f, DLSS near %.3f far %.1f)",
+                     base[12], base[13], base[14], dlss.nearPlane, dlss.farPlane);
+        }
+    }
+}
+
 // V' = V * H^-1, H the head pose in the game's left-handed view frame.
 void ApplySeam(const float* view, float* out) {
     XrPosef pose;
@@ -443,6 +497,7 @@ void ApplySeam(const float* view, float* out) {
     Rigid(q, t, h, hInverse);
     Multiply4(view, hInverse, out);
     if (g_trackedThisCall) {
+        RecordAfwCamera(view);
         float m00 = 0.0f;
         float m11 = 0.0f;
         if (ReadFloat(g_mainView.load(), 0x60, &m00) && ReadFloat(g_mainView.load(), 0x74, &m11) &&

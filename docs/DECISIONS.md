@@ -166,3 +166,12 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     generation; AFW is off in this mode. The layer is picked at instance
     creation, so switching needs a restart. The bridge's binaries are not
     committed (only `THIRD_PARTY/OFXR-Bridge/README.txt`).
+
+29. **AFW's camera comes from the live seam, not DLSS's camera constants.**
+    At each tracked eye the slot-40 view matrix V (world-to-view,
+    row-vector, left-handed) is inverted into GridLegendsVR's camera base
+    (rows right, up, backward = -forward, position), so the base and the
+    head pose applied to the same frame match exactly. Clip planes come
+    from Streamline's slSetConstants (near / far of the depth DLSS
+    receives). Rejected: Streamline's cameraPos/Right/Up/Fwd for the base
+    (set after the seam, possibly already head-posed).
