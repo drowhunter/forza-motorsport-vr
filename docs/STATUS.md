@@ -13,7 +13,7 @@ _Last updated: 2026-12-13 (headset run 8: HUD panel, seat buttons, loading scree
 | Camera seam (CPresentationCamera slot 40) | **Working**: head pose moves the 3D view, all directions right | [S] screenshots + xrsim |
 | Stereo eyes | Two eyes at +-3.5 cm in xrsim dumps, alternate-eye | [S] xrsim dump; depth [H] |
 | Picture in a real headset | Round 1: tracking, directions, stereo, recentre OK; picture warped (FOV) | [H] |
-| Immersive vs virtual screen | Immersive only while the cockpit camera renders; garage and menus flat. Pause menu on the virtual screen (pause marker, ENGINE-NOTES "Pause") | [S] xrsim; [H] pending |
+| Immersive vs virtual screen | Immersive only while the cockpit camera renders; garage and menus flat. Pause menu on the virtual screen (pause marker, ENGINE-NOTES "Pause") | [S] xrsim; [H] pending. Game DLSS motion vectors tried and rejected (DECISIONS 38) |
 | Immersive drop-outs | Were menu camera changes (garage FOV 53 -> 19); not seen while driving [H] | [S] |
 | FOV to match the headset | Done: cockpit widened to the headset (game caps 90.7 vertical); eye view clipped to the rendered frustum | [S] xrsim; [H] pending |
 | Input blocking while menu open | Keyboard/mouse in the window procedure; pad through the game's Windows.Gaming.Input Gamepad readings (the mod asks the game's statics for the list once a second, so pads the game learned of by event are wrapped). With the block forced on, 5 s of full throttle left the car at 0 km/h | [S] xrsim; [H] pending |

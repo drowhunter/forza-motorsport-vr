@@ -239,3 +239,11 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     game's next HUD pass), and it could wipe a pass that ran first.
     The full-screen-UI test (two UI binds of the backbuffer) is counted
     per command list as well.
+
+38. **OFXR AER stays on optical flow; the game's DLSS motion vectors are
+    not offered** (2026-12-14). Rejected after an xrsim test: with DLSS
+    Quality on and OFXR's motion-vector switch set, OFXR captured Forza's
+    DLSS depth and vectors and paired them with each eye, but every
+    generated eye was smeared and doubled, with the car standing still
+    (ENGINE-NOTES "OFXR AER with DLSS motion vectors"). The code is kept
+    on the local branch `experiment/ofxr-dlss-vectors`.

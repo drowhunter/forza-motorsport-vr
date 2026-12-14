@@ -405,3 +405,21 @@ active. [S] log + xrsim eye dump; picture quality [H].
   the HUD panel quad was left out of that pair's submission.
 - Fix: the HUD panel resubmits its last released image for up to 250 ms
   when a frame has no HUD (DECISIONS 32). [H] pending.
+
+## OFXR AER with DLSS motion vectors (2026-12-14, xrsim)
+
+- [S] OFXR-Bridge reads only DLSS (NGX) guides: its DLL says FSR/XeSS
+  upscaler ingress is unavailable. It finds Forza's DLSS behind
+  Streamline (ofxr-ngx-capture log: feature, ~120 evaluations a second)
+  but only when DLSS is on in the game's video settings.
+- [S] Writing `motion_vectors=dlss` to the ini files is not enough: the
+  V1 control block's `motionVectors` field is written back to the layer
+  ini, so a control request with 0 turns them off again. With the field
+  set to 1, OFXR captures motion (format 34) and depth (format 41) at
+  2880x2880 with a 1920x1920 rect and logs per-eye `luke_guide_contract`
+  records; pairs 60 fps, ready, 0 errors.
+- [S] Picture: in four xrsim eye dumps the generated eye was smeared
+  and doubled (hands, wheel, dashboard) while standing still; the real
+  eye was clean. Not usable. Cause not investigated (DECISIONS 38).
+- OFXR's AER multipliers are 2X and 4X ("AER skips 3X"); its 4X needs
+  DLSS multi-frame generation hardware. From the DLL's strings, not run.
