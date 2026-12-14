@@ -231,7 +231,7 @@ struct Tracker {
     unsigned diagnosticsSources = 0;
     std::uint64_t diagnosticsPairs = 0;
     std::uint64_t diagnosticsResets = 0;
-    bool diagnosticsRace = false;  // the 20-second race budget has started
+    bool diagnosticsRace = false;  // the 30-second race budget has started
     // xrEndFrame accounting since the last diagnostic line, every mode.
     std::uint64_t endFrames = 0;
     std::uint64_t endFailures = 0;
@@ -322,10 +322,10 @@ struct Tracker {
     // OFXR's own flight log, and a line a second here, from the moment the
     // layer is loaded: the menus are shown before any race, and a menu
     // problem must leave evidence too. Capped at 3 minutes outside races;
-    // the first race restarts it with a 20-second budget. ofxr_diagnostics = 1
+    // the first race (re)starts it with a 30-second budget. ofxr_diagnostics = 1
     // keeps it on for the whole session.
     static constexpr double kMenuCaptureMs = 180000;
-    static constexpr double kRaceCaptureMs = 20000;
+    static constexpr double kRaceCaptureMs = 30000;
     void RecordDiagnostics(double entry, double submitted, double exit) {
         if (!diagnosticsAttempted && ofxr.Loaded()) {
             diagnosticsAttempted = true;
@@ -337,10 +337,22 @@ struct Tracker {
             GVR_INFO("OFXR: diagnostic capture %s at startup; backend %d",
                      diagnosticsActive ? "started" : "failed", vr12::GetSettings().ofxrBackend.load());
         }
-        if (diagnosticsActive && pairMode && !diagnosticsRace) {
+        // The first race gets its own capture even when the menu budget ran
+        // out first (a long menu session used to leave the race unrecorded).
+        if (pairMode && !diagnosticsRace && ofxr.Loaded()) {
             diagnosticsRace = true;
+            if (!diagnosticsActive) {
+                diagnosticsActive = ofxr.SetDiagnosticLogging(true);
+                diagnosticsLastLog = entry;
+                diagnosticsLastEntry = 0;
+                diagnosticsSources = 0;
+                diagnosticsGame = diagnosticsSubmit = diagnosticsWait = diagnosticsWorst = 0;
+                diagnosticsPairs = pairSubmissions;
+                diagnosticsResets = pairResets;
+            }
             diagnosticsStart = entry;
-            GVR_INFO("OFXR: first race; diagnostic capture continues for 20 seconds");
+            GVR_INFO("OFXR: first race; diagnostic capture %s for 30 seconds",
+                     diagnosticsActive ? "runs" : "could not start");
         }
         if (diagnosticsActive) {
             if (diagnosticsLastEntry > 0) {
