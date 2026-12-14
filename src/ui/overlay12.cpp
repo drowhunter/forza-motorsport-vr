@@ -1775,9 +1775,9 @@ void DrawUiTab() {
         }
     }
     if (hudMode == 1) {
-        SliderWithInput("HUD panel distance (m)", settings.hudDistance, 1.0f, 0.4f, 4.0f, "%.2f");
-        SliderWithInput("HUD panel width (m)", settings.hudWidth, 1.3f, 0.3f, 4.0f, "%.2f");
-        SliderWithInput("HUD panel height (m)", settings.hudHeight, -0.1f, -1.0f, 1.0f, "%.2f");
+        SliderWithInput("HUD panel distance (m)", settings.hudDistance, 0.64f, 0.4f, 4.0f, "%.2f");
+        SliderWithInput("HUD panel width (m)", settings.hudWidth, 1.34f, 0.3f, 4.0f, "%.2f");
+        SliderWithInput("HUD panel height (m)", settings.hudHeight, 0.06f, -1.0f, 1.0f, "%.2f");
     }
 }
 

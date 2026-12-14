@@ -146,9 +146,9 @@ struct Settings {
     std::atomic<int> hudMode{1};
     // The mode (0 or 1) the show / hide key goes back to from hidden.
     std::atomic<int> hudShownMode{1};
-    std::atomic<float> hudDistance{1.0f};  // metres ahead of the recentre origin
-    std::atomic<float> hudWidth{1.3f};     // metres
-    std::atomic<float> hudHeight{-0.1f};   // metres above the recentre origin
+    std::atomic<float> hudDistance{0.64f}; // metres ahead of the recentre origin
+    std::atomic<float> hudWidth{1.34f};    // metres
+    std::atomic<float> hudHeight{0.06f};   // metres above the recentre origin
 };
 
 Settings& GetSettings();

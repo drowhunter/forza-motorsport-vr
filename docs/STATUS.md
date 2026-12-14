@@ -1,6 +1,6 @@
 # Status: ForzaMotorsportVR
 
-_Last updated: 2026-12-12 (pad block, overlay pad navigation, F10 stall, pause menu on the virtual screen, AFW plugin deployed)_
+_Last updated: 2026-12-13 (headset run 8: HUD panel, seat buttons, loading screen confirmed; HUD panel defaults from the user)_
 
 ## Where things stand
 
@@ -22,9 +22,9 @@ _Last updated: 2026-12-12 (pad block, overlay pad navigation, F10 stall, pause m
 | PDAFWPlugin.dll | Copied to the game folder (`THIRD_PARTY\PureDarkAFW`, same file as GridVR's); AFW checkbox needs DLSS on | [S] file; [H] pending |
 | AFW camera base matrix | Not wired for Forza | - |
 | Render size for the headset | **Virtual window** (DECISIONS 19): the game is told its window and display are the render size (window queries, WM_SIZE, current display mode, DXGI mode list); it chooses that size itself at start-up and renders the headset's shape (xrsim: 3920x2880, 108.1 x 90.7 degrees, eye dump correct). The real window stays `window_size` wide. Size fixed per session: changes in the overlay dropdown (DECISIONS 22) apply at the next start | [S] xrsim; [H] pending |
-| HUD split | **Works in xrsim.** In an immersive race the game's race HUD draws (copied views of its full-size RGBA16F target) go to a texture of the mod's; the eyes get the scene without HUD, the HUD panel (mode 1) gets the HUD with its real alpha, mode 2 hides it. Menus and pause keep the old path (virtual screen). ENGINE-NOTES "Race HUD" | [S] xrsim eye and layer dumps; [H] pending |
-| Seat buttons and hotkeys | Settings tab: Forward/Back, Up/Down, Right/Left, 1 cm a step, repeat while held; Hotkeys tab: Ctrl+Up/Down, Ctrl+Right/Left, Alt+Up/Down (modifier keys only with the game in front) | Built; [S] not run, [H] pending |
-| Loading screen | A new main view counts only once 6 s old (the next race's cockpit is rendered behind its loading screen) | [S] xrsim: no immersive blip at load |
+| HUD split | **Works in xrsim.** In an immersive race the game's race HUD draws (copied views of its full-size RGBA16F target) go to a texture of the mod's; the eyes get the scene without HUD, the HUD panel (mode 1) gets the HUD with its real alpha, mode 2 hides it. Menus and pause keep the old path (virtual screen). Panel defaults 0.64 m away, 1.34 m wide, 0.06 m up (the user's run-8 values). ENGINE-NOTES "Race HUD" | [S] xrsim eye and layer dumps; [H] run 8: panel, sliders, hidden mode, pause all OK |
+| Seat buttons and hotkeys | Settings tab: Forward/Back, Up/Down, Right/Left, 1 cm a step, repeat while held; Hotkeys tab: Ctrl+Up/Down, Ctrl+Right/Left, Alt+Up/Down (modifier keys only with the game in front) | [H] run 8: buttons and hotkeys move the view; whether the game also reacts to the hotkeys is unclear |
+| Loading screen | A new main view counts only once 6 s old (the next race's cockpit is rendered behind its loading screen) | [S] xrsim: no immersive blip at load; [H] run 8: Fujimi Kaido loading screen no longer head locked |
 | Log | Off in release builds unless `log = 1` (DECISIONS 26; xrsim: no file without it, written with it). Limited logs can no longer wrap (5 fps and a 9 GB log after 25 min in run 7); the log stops at 100 MB | [S] |
 | Installer | Not started | - |
 
@@ -61,9 +61,12 @@ the mod has set the game to windowed with motion blur off
   HUD in the head-locked corners, panel sliders without effect: the HUD
   split never ran (no HUD pass found). Split found 2026-12-13 [S]; needs
   the headset.
-- The race HUD panel spans the game's whole picture (2880x2880): the
-  corner elements sit at the panel's edges. Panel width / distance /
-  height sliders now apply; default size not yet tuned [H].
+- **Headset run 8 (2026-12-13):** frame rate steady so far, loading
+  screen not head locked, seat buttons and hotkeys work, race HUD on the
+  panel, sliders work, hidden mode and pause menu OK [H]. The user's panel
+  values (0.64 / 1.34 / 0.06 m) are now the defaults.
+- The race HUD panel spans the game's whole picture: the corner elements
+  sit at the panel's edges.
 - The HUD panel texture is copied at Present on the present queue; the
   game records on three direct queues. No tearing seen in xrsim.
 - The pause marker field briefly holds other values during a race (12 and
@@ -81,6 +84,7 @@ the mod has set the game to windowed with motion blur off
 
 ## Next
 
-1. [S] Seat buttons and hotkeys in the game.
-2. [H] Headset run 8 (HEADSET-TESTS round 4): HUD panel, seat, frame rate.
-3. [H] HUD panel default size and distance from the user's run.
+1. [H] Longer race (30 min+) to confirm the frame rate holds.
+2. [H] Do the seat hotkeys (Ctrl/Alt + arrows) also steer or change
+   anything in the game?
+3. Installer (Phase G).
