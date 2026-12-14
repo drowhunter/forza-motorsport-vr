@@ -454,9 +454,11 @@ active. [S] log + xrsim eye dump; picture quality [H].
   CCamDriver FOV, Streamline, HUD split; title screen reached, no errors.
   In-race VR not tested: a Horizon Client window took the foreground
   repeatedly, so neither keyboard nor virtual-pad input reached the game.
-- [S] It does not use `%LOCALAPPDATA%\Microsoft.ForzaMotorsport\User_SteamLocalStorageDirectory`
-  (nothing there changed); its settings live in the Xbox app's storage,
-  which the mod does not touch.
+- [S] Its settings file is `%LOCALAPPDATA%\Packages\Microsoft.ForzaMotorsport_8wekyb3d8bbwe\LocalCache\Local\User_GamingLocalStorageDirectory\ConnectedStorage\ForzaUserConfigSelections\UserConfigSelections`
+  (the package folders are links to `D:\WpSystem\<SID>\...` here, as the
+  game is on D:). Same format and the same setting ids as Steam's file;
+  the user's run had `IDS_Resolution_Label` 1920x1080, fullscreen off.
+  The mod patches it as it does Steam's.
 - [S] Each `drive:\.GamingRoot` names the Xbox app's install folder:
   "RGBX", a 4-byte version, then the folder as NUL-terminated UTF-16
   (`XboxGames` here).
@@ -468,6 +470,5 @@ active. [S] log + xrsim eye dump; picture quality [H].
   targets follow its setting), main view aspect 1.778, so the cockpit FOV
   capped at 72 degrees and the cockpit test failed. The Steam copy avoids
   this because the mod writes its resolution into UserConfigSelections.
-  Fix to try: set the game's Video > Resolution to the render size (the
-  mode list reports it in place of the desktop size); the VR menu now says
-  so when DLSS's output differs from the swapchain.
+  Fix: the mod now patches the Game Pass copy's settings file too (above);
+  the VR menu also says when DLSS's output differs from the swapchain.

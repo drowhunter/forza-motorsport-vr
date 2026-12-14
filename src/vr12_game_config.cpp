@@ -12,9 +12,15 @@
 namespace fmvr::vr12 {
 namespace {
 
-constexpr wchar_t kConfigRelative[] =
+// Below %LOCALAPPDATA%. The Game Pass copy keeps the same file in its package
+// data (which Windows may redirect to the game's drive, e.g. D:\\WpSystem).
+constexpr wchar_t kSteamConfigRelative[] =
     L"\\Microsoft.ForzaMotorsport\\User_SteamLocalStorageDirectory\\ConnectedStorage\\"
     L"ForzaUserConfigSelections\\UserConfigSelections";
+constexpr wchar_t kGamePassConfigRelative[] =
+    L"\\Packages\\Microsoft.ForzaMotorsport_8wekyb3d8bbwe\\LocalCache\\Local\\"
+    L"User_GamingLocalStorageDirectory\\ConnectedStorage\\ForzaUserConfigSelections\\"
+    L"UserConfigSelections";
 
 bool ReadFile(const std::wstring& path, std::string* out) {
     const HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
@@ -58,15 +64,14 @@ std::wstring ConfigPath() {
                        &bytes) != ERROR_SUCCESS || local[0] == L'\0') {
         return {};
     }
-    return std::wstring(local.c_str()) + kConfigRelative;
+    return std::wstring(local.c_str()) + (CurrentGame().edition == Edition::GamePass
+                                                  ? kGamePassConfigRelative
+                                                  : kSteamConfigRelative);
 }
 
 // False if the file is not there (the game writes it on its first run). The
 // first time, the untouched file is kept beside it as *.fmvr-backup.
 bool ApplyToConfig(int size) {
-    // Only the Steam copy keeps its settings in this file; the Game Pass copy
-    // keeps them in the Xbox app's own storage, which is left alone.
-    if (CurrentGame().edition != Edition::Steam) return false;
     const std::wstring path = ConfigPath();
     std::string text;
     if (path.empty() || !ReadFile(path, &text)) return false;
@@ -86,21 +91,12 @@ bool ApplyRenderSize(int size) {
         GVR_INFO("game config: render resolution set to %d x %d (windowed)", size, size);
         return true;
     }
-    if (CurrentGame().edition == Edition::GamePass) {
-        GVR_INFO("game config: Game Pass copy; its settings file is not changed (set windowed "
-                 "and motion blur off in the game's video settings)");
-        return false;
-    }
     GVR_WARN("game config: could not set the render resolution in UserConfigSelections");
     return false;
 }
 
 void ApplyGameConfigAtStartup() {
     LoadSettings();
-    if (CurrentGame().edition == Edition::GamePass) {
-        GVR_INFO("game config: Game Pass copy; the game's settings file is not changed");
-        return;
-    }
     ApplyToConfig(GetSettings().renderSize.load());
 }
 

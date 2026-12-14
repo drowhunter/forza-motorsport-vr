@@ -251,10 +251,10 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
 39. **Steam and Xbox app / Game Pass copies are both supported**
     (2026-12-14). The mod recognises either executable
     (`vr12::Edition`); restart goes through `steam://rungameid` or the
-    package's `shell:AppsFolder\...!ReleaseFinal`; the Steam copy's
-    `UserConfigSelections` is patched only for the Steam copy (the Game
-    Pass copy's settings are in the Xbox app's storage: the user sets
-    windowed and motion blur off). The setup lists every copy it finds
+    package's `shell:AppsFolder\...!ReleaseFinal`. Each copy's own
+    `UserConfigSelections` is patched the same way (Game Pass:
+    `%LOCALAPPDATA%\Packages\Microsoft.ForzaMotorsport_8wekyb3d8bbwe\LocalCache\Local\User_GamingLocalStorageDirectory\...`;
+    first left alone, which kept the game at 1920x1080 and broke the race). The setup lists every copy it finds
     (Steam libraries; `<drive>:\<.GamingRoot folder>\Forza Motorsport\Content`)
     with a checkbox each, plus "another folder" and cancel
     (`installer/setup/choose-game-folders.ps1`, packaged under `setup\`).

@@ -168,9 +168,8 @@ Answers, first try (2026-12-14): 1. stayed on the virtual screen in races,
 flicking into VR about every 20 s; pause menu large and head-locked; DLSS
 720p -> 1080p, blurry. Cause: the game's own resolution was 1920x1080.
 
-Round 7b: in the game's Video settings set Display mode Windowed and
-Resolution to the size the VR menu names (VR menu > Settings, yellow
-line; 3952 x 2904 at your current render resolution). Then race again:
+Round 7b: the mod now sets the Game Pass copy's resolution itself (its
+settings file was found). Restart the game, then race again:
 1. Immersive in the cockpit, no flicking back to the screen?
 2. Pause menu on the big virtual screen as on Steam?
 3. Sharp, with the VR menu showing DLSS output at the render size?
