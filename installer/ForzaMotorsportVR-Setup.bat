@@ -103,6 +103,10 @@ if errorlevel 1 (
     goto :fail
 )
 > "!GAMEDIR!\%MARKER%" echo !MOD!. Installed %DATE% %TIME%. Run !SETUP! again to uninstall.
+rem Starting settings (logging off). An existing forzavr.ini is the user's: kept.
+if not exist "!GAMEDIR!\forzavr.ini" if exist "%~dp0forzavr.ini" (
+    copy /y "%~dp0forzavr.ini" "!GAMEDIR!\forzavr.ini" >nul
+)
 
 echo   Installed.
 call :install_afw

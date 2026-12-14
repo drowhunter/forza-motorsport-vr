@@ -6,6 +6,8 @@
 #
 # Layout of the package:
 #   dxgi.dll, ForzaMotorsportVR-Setup.bat, README.md, LICENSE, VERSION.txt
+#   forzavr.ini                the starting settings: logging off (the
+#                              installer copies it only where none exists)
 #   THIRD_PARTY\PureDarkAFW\   PDAFWPlugin.dll + PureDark's notice (one copy)
 #   THIRD_PARTY\OFXR-Bridge\   OFXR's layer DLL, its GPL-3.0 notices and our
 #                              explicit-layer manifest; the installer copies it
@@ -26,6 +28,10 @@ file(COPY "${DLL}"
           "${SOURCE_DIR}/README.md"
           "${SOURCE_DIR}/LICENSE"
      DESTINATION "${stage}")
+
+# Starting settings for a first install: logging off. Every other setting
+# keeps the mod's default; the mod fills in the rest when it saves.
+file(WRITE "${stage}/forzavr.ini" "log = 0\n")
 
 # PureDark's plugin ships with its notice, which must stay with it. Those
 # files are placed in THIRD_PARTY/PureDarkAFW locally (git-ignored); refuse to

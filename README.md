@@ -15,7 +15,9 @@ It finds the game, copies `dxgi.dll` next to
 `dxgi.dll` (ReShade) is kept as `dxgi.dll.fmvr-original` and put back when
 you run the setup again to uninstall.
 
-Package: `cmake --build build --config Release --target dist` (needs
+Package: run `make-dist.bat` (or `cmake --build build --config Release --target dist`).
+It writes `build/dist/ForzaMotorsportVR` and `ForzaMotorsportVR-<version>.zip`,
+with the setup and a `forzavr.ini` that has logging off. It needs
 PureDark's files in `THIRD_PARTY/PureDarkAFW` and an OFXR-Bridge 0.4.x
 release's `ofxr` files in `THIRD_PARTY/OFXR-Bridge`).
 
