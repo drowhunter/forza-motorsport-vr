@@ -99,5 +99,5 @@ Afterwards, please send `forzavr.log` from the game folder (written only
 with `log = 1` in forzavr.ini, set for these tests).
 
 Answers (2026-12-13, run 8): 1 yes so far; 2 no (not head locked);
-3 yes; 4 yes; 5 yes; 6 yes, values 0.64 m distance, 1.34 m width,
+3 yes; 4 yes, and the game ignores the hotkeys; 5 yes; 6 yes, values 0.64 m distance, 1.34 m width,
 0.06 m height (now the defaults); 7 yes.
