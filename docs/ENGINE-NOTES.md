@@ -361,10 +361,30 @@ resets. [S] log + xrsim dumps; how generated frames look is [H].
 
 The slot-40 view is rigid (axes unit length); the inverted camera position
 in a Free Play race was (517.5, 324.1, 20.8) game units. DLSS in a race:
-near 0.1, far 65504, depth inverted (the main view's own projection block
-at +0xA0 has near 0.3, far 65504). With the camera recorded, AFW loads,
+near 0.1, far 65504, depth inverted (the main view's reverse-depth
+projection at +0xA0 says the same; see "AFW depth region"). With the camera recorded, AFW loads,
 runs mode 3 at 4608x3696 with motion scale (-4608, -3696) and reports
 active. [S] log + xrsim eye dump; picture quality [H].
+
+## AFW depth region and near plane (2026-12-14, xrsim)
+
+- Forza's DLSS tags (slSetTag, SL 2.2.1; set once, not per frame) carry
+  no extents, and every input is output-size: colour, depth (format 41),
+  motion vectors (format 34) all 2880x2880 at a 2880 output. The picture
+  fills only the top-left render-size part: with DLSS Quality, AFW warped
+  correctly only when told 2/3 of each side (1.0, 0.58, 0.5 broke the
+  image at that fraction). [S] xrsim eye dumps at each fraction
+- The game sets the mode with slDLSSSetOptions (mode 3, output 2880x2880)
+  and asks slDLSSGetOptimalSettings (mode 3 at 2880x2880 -> 1920x1920;
+  also at 5120x2880 -> 3413x1920). Both come through
+  slGetFeatureFunction. [S] log
+- The main view's reverse-depth projection (+0xA0) has depth terms m22
+  -1.53e-6, m23 1, m32 0.1, m33 0: near 0.1, far 65504, the same as DLSS's
+  constants. The block at +0x60 is the forward-Z one (m32 -0.1). The
+  earlier "near 0.3" reading was wrong; `afw_near` should stay 0. [S] log
+- The rendered view can be pitched: submitting the pitched pose with the
+  pitched field of view keeps the picture fixed in the world. [S] xrsim
+  layer poses (quaternion x -0.048 for -5.5 degrees)
 
 ## OFXR AER once-a-second hitch (headset run, 2026-12-14)
 

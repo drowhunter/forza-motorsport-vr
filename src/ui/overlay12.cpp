@@ -1630,6 +1630,17 @@ void DrawSettingsTab(const xr12::Stats& stats) {
     SliderWithInput("World scale (game units per metre)", settings.unitsPerMetre, 1.0f, 0.5f, 2.0f,
                     "%.3f");
     SliderWithInput("Field of view scale", settings.fovScale, 1.0f, 0.5f, 1.3f, "%.3f");
+    bool centreView = settings.centreView.load();
+    if (ImGui::Checkbox("Centre the view vertically", &centreView)) {
+        settings.centreView.store(centreView);
+        vr12::SaveSettings();
+    }
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
+        ImGui::SetTooltip("The game cannot render as tall a view as most headsets show.\n"
+                          "On: the gap is split between the top and the bottom.\n"
+                          "Off: the view is centred straight ahead and the whole gap\n"
+                          "is a black bar at the bottom.");
+    }
     int renderMode = settings.renderMode.load();
     const char* renderModes[] = {"Alternate eye (stereo)", "Mono (both eyes, full rate)"};
     if (ImGui::Combo("Render mode", &renderMode, renderModes, 2)) {
@@ -1716,10 +1727,8 @@ void DrawSettingsTab(const xr12::Stats& stats) {
         if (ImGui::IsItemDeactivatedAfterEdit()) vr12::SaveSettings();
         if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
             ImGui::SetTooltip("The near plane AFW uses to read the depth buffer.\n"
-                              "Left end: the value the game gives DLSS (0.1).\n"
-                              "The cockpit view's own projection says 0.3. If near objects\n"
-                              "such as the steering wheel show a ghost, move this until it\n"
-                              "lines up.");
+                              "Left end (recommended): the value the game gives DLSS (0.1),\n"
+                              "which matches the game's own depth projection.");
         }
         ImGui::TextWrapped("AFW: %s", xr12::AfwStatus());
     } else if (frameGeneration == vr12::kFrameGenAfw && startedMode == vr12::kFrameGenOfxrAer) {

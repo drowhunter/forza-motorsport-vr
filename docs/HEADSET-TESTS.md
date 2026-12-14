@@ -121,3 +121,22 @@ Also in round 5 (AFW, needs DLSS on in the game's video options): VR menu
 Frame generation > AFW. Does the menu say "active"? In a race, does the
 other eye look right (no doubled or smeared edges around the A-pillars,
 mirrors and wheel)? Smoother than Frame generation off?
+
+Answers (2026-12-14, run 9, Virtual Desktop): AFW broken, depth never
+lined up at any near-plane setting (fixed [S], round 6); OFXR AER looked
+good, no stutter, HUD still flickers (mildly); black bar at the bottom of
+the view.
+
+## Round 6 (2026-12-14, after run 9)
+
+Set "AFW depth near plane" back to the left end ("from DLSS"); the ini has
+been reset to 0.
+
+1. AFW (DLSS on, Frame generation > AFW): does the other eye now line up
+   (wheel, A-pillars, mirrors, no ghost)? Smoother than off?
+2. Is the black bar at the bottom gone? Is there a thin dark edge at the
+   top and bottom instead, and does it bother you? (VR menu > Settings >
+   "Centre the view vertically" turns it off to compare.)
+3. OFXR AER: does the HUD still flicker? If so, please send forzavr.log
+   right after the race (it now notes each second the HUD panel dropped
+   out).

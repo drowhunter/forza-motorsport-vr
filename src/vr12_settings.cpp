@@ -123,6 +123,13 @@ void LoadSettings() {
                 GVR_WARN("invalid ofxr_enabled: expected 0 or 1; ignored");
             }
         }
+        if (std::strcmp(key, "centre_view") == 0) {
+            if (value == 0.0f || value == 1.0f) {
+                s.centreView.store(value == 1.0f);
+            } else {
+                GVR_WARN("invalid centre_view: expected 0 or 1; keeping prior value");
+            }
+        }
         if (std::strcmp(key, "ofxr_diagnostics") == 0) {
             if (value == 0.0f || value == 1.0f) {
                 s.ofxrDiagnostics.store(value == 1.0f);
@@ -322,6 +329,7 @@ bool SaveSettings() {
     std::fprintf(file, "show_stats = %d\n", s.showStats.load() ? 1 : 0);
     std::fprintf(file, "menu_scale = %.3f\n", s.menuScale.load());
     std::fprintf(file, "render_size = %d\n", s.renderSize.load());
+    std::fprintf(file, "centre_view = %d\n", s.centreView.load() ? 1 : 0);
     std::fprintf(file, "render_mode = %d\n", s.renderMode.load());
     {
         const char* mode = FrameGenerationName(s.frameGeneration.load());

@@ -584,13 +584,8 @@ struct Tracker {
         // One symmetric frustum for both eyes, wide enough for either: the
         // game's camera has no known lens-shift parameter to express the
         // real, asymmetric ones.
-        float tanH = 0.0f;
-        float tanV = 0.0f;
-        monoview::UnionTangents(views[0].fov, views[1].fov, &tanH, &tanV);
-
         static bool fovLogged = false;
         if (!fovLogged) {
-            fovLogged = true;
             for (int i = 0; i < 2; ++i) {
                 const XrFovf& f = views[i].fov;
                 GVR_INFO("head tracker: eye %d field of view: left %.1f right %.1f up %.1f down %.1f "
@@ -599,6 +594,38 @@ struct Tracker {
                          f.angleUp * 57.29578f, f.angleDown * 57.29578f);
             }
         }
+
+        // Most headsets see further down than up (Quest 3: up 44, down 55
+        // degrees). The game renders a symmetric frustum, capped at about 90.7
+        // degrees high, around the view direction it is given; centred on
+        // straight ahead the whole shortfall lands at the bottom of the eye
+        // (a black bar). Pitch the rendered view to the middle of the eyes'
+        // vertical range instead, and say so in the submitted pose, so what
+        // the game cannot cover is split between the top and the bottom.
+        const float tilt =
+            vr12::GetSettings().centreView.load()
+                ? 0.5f * ((std::max)(views[0].fov.angleUp, views[1].fov.angleUp) +
+                          (std::min)(views[0].fov.angleDown, views[1].fov.angleDown))
+                : 0.0f;
+        if (std::fabs(tilt) > 1e-4f && std::fabs(tilt) < 0.5f) {
+            const XrQuaternionf pitch = xrmath::FromAxisAngle({1.0f, 0.0f, 0.0f}, tilt);
+            for (XrView& view : views) {
+                view.pose.orientation =
+                    xrmath::Normalize(xrmath::Multiply(view.pose.orientation, pitch));
+                view.fov.angleUp -= tilt;
+                view.fov.angleDown -= tilt;
+            }
+        }
+        if (!fovLogged) {
+            fovLogged = true;
+            GVR_INFO("head tracker: rendered view pitched %.1f degrees to centre the eyes' "
+                     "vertical field of view",
+                     tilt * 57.29578f);
+        }
+
+        float tanH = 0.0f;
+        float tanV = 0.0f;
+        monoview::UnionTangents(views[0].fov, views[1].fov, &tanH, &tanV);
 
         const float fovScale = vr12::GetSettings().fovScale.load();
         tanH *= fovScale;
@@ -1851,15 +1878,23 @@ struct Tracker {
             // the two never run together (pairMode only exists in ofxr_aer).
             if (!pairMode && afw::SupportedGame(vr12::CurrentGame().steamAppId) &&
                 vr12::GetSettings().afwEnabled.load()) {
-                if (!mono && copied && splitScene && !fullScreenUi &&
-                    WarpDlssEye(splitScene, rendered)) {
+                // Forza skips its HUD draws on some race frames: the
+                // backbuffer then holds the scene alone, so AFW warps a copy
+                // of it instead of skipping the frame (a skipped frame left
+                // the other eye one frame stale and reset AFW's history).
+                ID3D12Resource* afwScene = nullptr;
+                if (!mono && copied && !fullScreenUi) {
+                    afwScene = splitScene != nullptr ? splitScene
+                                                     : SceneFromBackbuffer(gameSwapChain);
+                }
+                if (afwScene != nullptr && WarpDlssEye(afwScene, rendered)) {
                     auto& other = eyeImages[rendered.eye ^ 1];
                     other.valid = true;
                     other.pose = rendered.otherRaw;
                     other.fov = rendered.otherFov;
                     other.tanHalfHorizontal = rendered.tanHalfHorizontal;
                     other.tanHalfVertical = rendered.tanHalfVertical;
-                } else if (mono || !splitScene || fullScreenUi) {
+                } else if (mono || fullScreenUi || (copied && afwScene == nullptr)) {
                     SetAfwStatus("requires alternate-eye racing with a separate scene/HUD");
                 } else if (!copied) {
                     SetAfwStatus("waiting for a rendered eye");
@@ -1941,6 +1976,25 @@ struct Tracker {
                 const bool heldHud = !freshHud && showPanel && hudPanelFreshMs >= 0.0 &&
                                      hudPanelFullScreen == fullScreenUi &&
                                      nowMs - hudPanelFreshMs <= kHudPanelHoldMs;
+                // HUD panel accounting: a second with a dropped panel is
+                // logged (bounded), to pin down any remaining HUD flicker.
+                {
+                    static unsigned fresh = 0, held = 0, dropped = 0;
+                    static double since = nowMs;
+                    static int budget = 120;
+                    fresh += freshHud ? 1u : 0u;
+                    held += heldHud ? 1u : 0u;
+                    dropped += (showPanel && !freshHud && !heldHud) ? 1u : 0u;
+                    if (nowMs - since >= 1000.0) {
+                        if (dropped > 0 && budget > 0) {
+                            --budget;
+                            GVR_INFO("HUD panel: %u fresh, %u held, %u dropped in %.0f ms",
+                                     fresh, held, dropped, nowMs - since);
+                        }
+                        fresh = held = dropped = 0;
+                        since = nowMs;
+                    }
+                }
                 if (freshHud || heldHud) {
                     using namespace xrmath;
                     const Chain& chain = chains[kHud];

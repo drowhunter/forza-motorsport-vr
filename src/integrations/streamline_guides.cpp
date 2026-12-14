@@ -141,6 +141,7 @@ struct Tagged {
     ID3D12Resource* resource = nullptr;  // not retained: valid for this frame only
     uint32_t state = 0;
     SlExtent extent{};
+    bool extentGiven = false;  // false: the whole resource, as far as the tag says
     bool valid = false;
 };
 struct ViewportState {
@@ -259,6 +260,31 @@ bool ReadTag(const void* tag, uint32_t* type, Tagged* out) {
         given.height != 0 && given.left + given.width <= desc.Width &&
         given.top + given.height <= desc.Height) {
         out->extent = given;
+        out->extentGiven = true;
+    }
+    {
+        // Each distinct (type, size, extent) once, bounded.
+        static std::atomic<int> budget{24};
+        static uint64_t seen[24] = {};
+        const uint64_t key = (static_cast<uint64_t>(*type) << 56) ^
+                             (static_cast<uint64_t>(desc.Width) << 40) ^
+                             (static_cast<uint64_t>(desc.Height) << 24) ^
+                             (static_cast<uint64_t>(extent != nullptr ? given.width : 0) << 12) ^
+                             (extent != nullptr ? given.height : 0);
+        bool known = false;
+        for (uint64_t k : seen) known |= k == key;
+        if (!known && budget.load() > 0) {
+            const int slot = --budget;
+            if (slot >= 0) seen[slot] = key;
+            uint32_t slWidth = 0, slHeight = 0;
+            Read(slResource, 68, &slWidth);
+            Read(slResource, 72, &slHeight);
+            GVR_INFO("streamline: tag type %u sl::Resource %ux%u, native %llux%u format %d "
+                     "extent %s %u,%u %ux%u",
+                     *type, slWidth, slHeight, static_cast<unsigned long long>(desc.Width), desc.Height,
+                     static_cast<int>(desc.Format), extent != nullptr ? "given" : "none",
+                     given.left, given.top, given.width, given.height);
+        }
     }
     out->valid = true;
     return true;
@@ -402,7 +428,146 @@ void ReadEvaluateInputs(const void** inputs, uint32_t count, ViewportState* stat
     }
 }
 
-void HandOver(ID3D12GraphicsCommandList* list, const ViewportState& state) {
+// DLSS's options. Forza tags its DLSS inputs (colour, depth, motion vectors)
+// without extents: they are full output-size textures, but the picture fills
+// only the top-left render-size part of them (DLSS Quality: 2/3 of each side;
+// measured 2026-12-14 by warping with each fraction, ENGINE-NOTES). The render
+// size comes from the mode the game sets with slDLSSSetOptions and the size
+// slDLSSGetOptimalSettings gave for that mode.
+// sl::DLSSOptions        : Base { uint32_t mode @32, outputWidth @36, outputHeight @40; ... }
+// sl::DLSSOptimalSettings: Base { uint32_t optimalRenderWidth @32, optimalRenderHeight @36; ... }
+// sl::DLSSMode: 0 off, 1 max performance, 2 balanced, 3 max quality,
+//               4 ultra performance, 5 ultra quality, 6 DLAA.
+using GetFeatureFunctionFn = int(__cdecl*)(uint32_t feature, const char* name, void** function);
+using DlssGetOptimalFn = int(__cdecl*)(const void* options, void* settings);
+using DlssSetOptionsFn = int(__cdecl*)(const void* viewport, const void* options);
+std::atomic<GetFeatureFunctionFn> g_getFeatureFunction{nullptr};
+std::atomic<DlssGetOptimalFn> g_dlssGetOptimal{nullptr};
+std::atomic<DlssSetOptionsFn> g_dlssSetOptions{nullptr};
+std::atomic<uint32_t> g_dlssMode{UINT32_MAX};
+std::atomic<uint64_t> g_dlssOutput{0};
+struct OptimalSize {
+    uint32_t mode = UINT32_MAX, outputWidth = 0, outputHeight = 0, width = 0, height = 0;
+};
+std::mutex g_optimalMutex;
+OptimalSize g_optimal[8];
+int g_optimalNext = 0;
+
+int __cdecl DlssGetOptimalDetour(const void* options, void* settings) {
+    const DlssGetOptimalFn original = g_dlssGetOptimal.load();
+    const int result = original != nullptr ? original(options, settings) : -1;
+    OptimalSize size;
+    if (result == 0 && Read(options, 32, &size.mode) && Read(options, 36, &size.outputWidth) &&
+        Read(options, 40, &size.outputHeight) && Read(settings, 32, &size.width) &&
+        Read(settings, 36, &size.height) && size.width != 0 && size.height != 0) {
+        std::lock_guard lock(g_optimalMutex);
+        OptimalSize* slot = nullptr;
+        for (OptimalSize& entry : g_optimal) {
+            if (entry.mode == size.mode && entry.outputWidth == size.outputWidth &&
+                entry.outputHeight == size.outputHeight) {
+                slot = &entry;
+            }
+        }
+        if (slot == nullptr) slot = &g_optimal[g_optimalNext++ % 8];
+        if (slot->width != size.width || slot->height != size.height || slot->mode != size.mode) {
+            GVR_INFO("streamline: DLSS mode %u at %ux%u renders %ux%u", size.mode,
+                     size.outputWidth, size.outputHeight, size.width, size.height);
+        }
+        *slot = size;
+    }
+    return result;
+}
+
+int __cdecl DlssSetOptionsDetour(const void* viewport, const void* options) {
+    uint32_t mode = UINT32_MAX, width = 0, height = 0;
+    if (Read(options, 32, &mode) && Read(options, 36, &width) && Read(options, 40, &height)) {
+        if (g_dlssMode.exchange(mode) != mode) {
+            GVR_INFO("streamline: slDLSSSetOptions mode %u, output %ux%u", mode, width, height);
+        }
+        g_dlssOutput.store(static_cast<uint64_t>(width) << 32 | height);
+    }
+    const DlssSetOptionsFn original = g_dlssSetOptions.load();
+    return original != nullptr ? original(viewport, options) : -1;
+}
+
+int __cdecl GetFeatureFunctionDetour(uint32_t feature, const char* name, void** function) {
+    const GetFeatureFunctionFn original = g_getFeatureFunction.load();
+    const int result = original != nullptr ? original(feature, name, function) : -1;
+    if (result != 0 || name == nullptr || function == nullptr || *function == nullptr) {
+        return result;
+    }
+    if (std::strcmp(name, "slDLSSGetOptimalSettings") == 0) {
+        g_dlssGetOptimal.store(reinterpret_cast<DlssGetOptimalFn>(*function));
+        *function = reinterpret_cast<void*>(&DlssGetOptimalDetour);
+        GVR_INFO("streamline: %s wrapped", name);
+    } else if (std::strcmp(name, "slDLSSSetOptions") == 0) {
+        g_dlssSetOptions.store(reinterpret_cast<DlssSetOptionsFn>(*function));
+        *function = reinterpret_cast<void*>(&DlssSetOptionsDetour);
+        GVR_INFO("streamline: %s wrapped", name);
+    }
+    return result;
+}
+
+// The part of an output-size texture DLSS reads, for the mode the game set:
+// slDLSSGetOptimalSettings's answer, else the mode's standard ratio.
+bool DlssRenderSize(uint32_t outputWidth, uint32_t outputHeight, uint32_t* width,
+                    uint32_t* height) {
+    const uint32_t mode = g_dlssMode.load();
+    if (mode == UINT32_MAX || mode == 0) return false;
+    {
+        std::lock_guard lock(g_optimalMutex);
+        for (const OptimalSize& entry : g_optimal) {
+            if (entry.mode == mode && entry.outputWidth == outputWidth &&
+                entry.outputHeight == outputHeight) {
+                *width = entry.width;
+                *height = entry.height;
+                return true;
+            }
+        }
+    }
+    float ratio = 0.0f;
+    switch (mode) {
+        case 1: ratio = 0.5f; break;
+        case 2: ratio = 0.58f; break;
+        case 3: ratio = 2.0f / 3.0f; break;
+        case 4: ratio = 1.0f / 3.0f; break;
+        case 5: ratio = 0.77f; break;
+        case 6: ratio = 1.0f; break;
+        default: return false;
+    }
+    *width = static_cast<uint32_t>(std::lround(outputWidth * ratio));
+    *height = static_cast<uint32_t>(std::lround(outputHeight * ratio));
+    return true;
+}
+
+// Untagged extents on output-size DLSS inputs: narrow them to the render size.
+void ApplyRenderSize(ViewportState* state) {
+    if (!state->output.valid || state->input.extentGiven) return;
+    const uint32_t outputWidth = state->output.extent.width;
+    const uint32_t outputHeight = state->output.extent.height;
+    uint32_t width = 0, height = 0;
+    if (!DlssRenderSize(outputWidth, outputHeight, &width, &height) || width == 0 ||
+        height == 0 || width > outputWidth || height > outputHeight) {
+        return;
+    }
+    for (Tagged* tagged : {&state->input, &state->depth, &state->motion}) {
+        if (!tagged->valid || tagged->extentGiven || tagged->extent.width != outputWidth ||
+            tagged->extent.height != outputHeight) {
+            continue;
+        }
+        tagged->extent = SlExtent{0, 0, width, height};
+    }
+    static std::atomic<uint64_t> logged{0};
+    const uint64_t key = static_cast<uint64_t>(width) << 32 | height;
+    if (logged.exchange(key) != key) {
+        GVR_INFO("streamline: DLSS inputs carry no extents; using the render size %ux%u of "
+                 "%ux%u (mode %u)", width, height, outputWidth, outputHeight, g_dlssMode.load());
+    }
+}
+
+void HandOver(ID3D12GraphicsCommandList* list, const ViewportState& given) {
+    ViewportState state = given;
+    ApplyRenderSize(&state);
     const GuideCallback consumer = g_consumer.load();
     if (!state.depth.valid || !state.motion.valid) {
         SetSource("DLSS runs, but its depth / motion vectors were not tagged where expected");
@@ -509,6 +674,10 @@ FARPROC WINAPI GetProcAddressDetour(HMODULE module, LPCSTR name) {
     if (IS_INTRESOURCE(name) || name[0] != 's' || name[1] != 'l' || !IsStreamline(module)) {
         // Controller entry points the game looks up at run time (input block).
         return hooks12::OnGameGetProcAddress(module, name, real);
+    }
+    if (std::strcmp(name, "slGetFeatureFunction") == 0) {
+        return Wrap(real, &g_getFeatureFunction,
+                    reinterpret_cast<void*>(&GetFeatureFunctionDetour), name);
     }
     if (std::strcmp(name, "slSetTag") == 0) {
         return Wrap(real, &g_setTag, reinterpret_cast<void*>(&SetTagDetour), name);

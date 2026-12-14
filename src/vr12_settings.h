@@ -14,6 +14,11 @@ struct Settings {
     // Multiplies the field of view rendered and shown on track. 1 covers the
     // headset exactly; below 1 trades black edges for sharper pixels.
     std::atomic<float> fovScale{1.0f};
+    // Pitch the rendered view to the middle of the headset's vertical field
+    // of view (most headsets see further down than up); the game's symmetric,
+    // height-capped frustum then leaves the uncovered part at both the top and
+    // the bottom instead of a black bar at the bottom. Live.
+    std::atomic<bool> centreView{true};
     // Where the driver's head belongs, relative to the game's own cockpit
     // camera: metres right / up / back. Set from the overlay's "Set centre".
     std::atomic<float> seatX{0.0f};
@@ -146,8 +151,8 @@ struct Settings {
     // 3: both (the plugin's default).
     std::atomic<int> afwMode{3};
     // AFW's depth near plane in game units. 0: the one the game gives DLSS
-    // (0.1 in a race). The cockpit view's own projection says 0.3; a wrong
-    // near plane misplaces near objects such as the steering wheel.
+    // (0.1 in a race, which is also the near plane of the main view's
+    // reverse-depth projection: the right value). Kept as a manual override.
     std::atomic<float> afwNear{0.0f};
     // OFXR AER was selected when this process started: the private layer is
     // loaded and the head tracker submits fresh left/right pairs. Startup-only.

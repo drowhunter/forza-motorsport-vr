@@ -210,3 +210,21 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     makes near objects read 3x closer and over-shifts them in the
     cross-eye warp. Which is right is [H]; the slider lets the user line it
     up in the headset before a fixed value is chosen.
+
+34. **AFW's render size comes from DLSS's options** when the DLSS tags have
+    no extents (Forza's case): the mode from slDLSSSetOptions, the size
+    from slDLSSGetOptimalSettings for that mode and output (else the mode's
+    standard ratio), wrapped through slGetFeatureFunction. Only untagged,
+    output-size inputs are narrowed. Rejected: asking the user for the DLSS
+    mode; reading the depth buffer to find its filled region.
+
+35. **Race frames without a HUD still get AFW**: the warp reads a copy of
+    the backbuffer (the scene alone) instead of skipping the frame.
+
+36. **The rendered view is pitched to the middle of the headset's vertical
+    field of view** (`centre_view`, on by default, live). The game's
+    frustum is symmetric and capped at 90.7 degrees high; on headsets that
+    see further down than up the shortfall otherwise all lands at the
+    bottom. The submitted pose carries the pitch, so the picture stays
+    fixed in the world. Supersedes nothing; 33 stays as a manual override
+    but its premise (near 0.3) was wrong: the depth's near plane is 0.1.
