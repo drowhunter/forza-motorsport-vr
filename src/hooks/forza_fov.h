@@ -25,6 +25,13 @@ void Adjust(float desiredTanHalfVertical, float renderedTanHalfVertical);
 // garage and menus, which also have a 3D main view.
 bool CockpitRendered(float renderedTanHalfVertical);
 
+// Whether the cockpit camera is in its paused update: 1 paused (slot 8 runs,
+// slot 7 not), 0 driving (slot 7 runs), -1 neither in the last 100 ms.
+int DriverPausedState();
+
+// Developer: logs how often each CCamDriver slot was called since last time.
+void LogCallCounts(const char* label);
+
 // Puts the game's own value back (menus, other camera views).
 void Release();
 

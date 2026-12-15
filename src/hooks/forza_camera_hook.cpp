@@ -9,12 +9,14 @@
 
 #include "common/rtti.h"
 #include "common/util/log.h"
+#include "common/util/paths.h"
 #include "common/vtable_hook.h"
 #include "common/xr_math.h"
 #include "memory/dx12_camera_transform.h"
 #include "openxr/xr_head_tracker.h"
 #include "hooks/forza_fov.h"
 #include "integrations/upscaler_guides.h"
+#include "vr12_game.h"
 #include "vr12_settings.h"
 
 namespace fmvr::forza {
@@ -94,6 +96,43 @@ void LogMatrix(const char* what, size_t slot, const void* object, const float* m
 
 // The first 0x300 bytes of a camera object, as floats, once (after its
 // first slot-40 call), to tell the main view from the mirror and the rest.
+// Developer: the main view, its CPresentation (+0x8) and CarPresentation
+// (+0x2F0), 0x1000 bytes each, to forzavr_dump_N.bin next to the DLL (pause
+// hunt; the float dump loses pointers).
+bool CopyRaw(const uint8_t* object, uint8_t* out, size_t size) {
+    __try {
+        std::memcpy(out, object, size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+const uint8_t* ReadPointer(const uint8_t* at) {
+    __try {
+        return *reinterpret_cast<const uint8_t* const*>(at);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+void RawDump(const uint8_t* view) {
+    static int index = 0;
+    wchar_t name[64];
+    swprintf_s(name, L"forzavr_dump_%02d.bin", index++);
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, fmvr::ModuleFile(name).c_str(), L"wb") != 0 || file == nullptr) return;
+    static uint8_t block[0x1000];
+    const uint8_t* objects[3] = {view, ReadPointer(view + 0x8), ReadPointer(view + 0x2F0)};
+    for (const uint8_t* object : objects) {
+        std::memset(block, 0, sizeof(block));
+        if (object != nullptr) CopyRaw(object, block, sizeof(block));
+        std::fwrite(block, 1, sizeof(block), file);
+    }
+    std::fclose(file);
+    GVR_INFO("camera: raw dump %ls", name);
+}
+
 void DumpObject(const void* object) {
     float block[0x400 / 4];
     __try {
@@ -742,12 +781,40 @@ bool GameIsForeground() {
 // Pause: the game keeps rendering the cockpit behind its pause menu. What
 // tells the two apart (docs/ENGINE-NOTES.md, Pause): the main view's
 // CPresentation (pointer at +0x8) holds a pointer at +0x4A8 only while the
-// game is paused.
+// game is paused (Steam). In the Game Pass copy that field held unrelated
+// values (set in one race, zero in another), so it uses the cockpit camera's
+// update calls instead.
 constexpr size_t kPresentationOffset = 0x8;
 constexpr size_t kPausedOffset = 0x4A8;
 constexpr ULONGLONG kPausedAfterMs = 250;
 
+bool GamePausedByMarker();
+
+// The Game Pass copy: the cockpit camera's own update functions (fov.h).
+bool GamePausedByCameraCalls() {
+    static ULONGLONG since = 0;
+    static int logged = -2;
+    const int state = fov::DriverPausedState();
+    if (state != logged) {
+        logged = state;
+        GVR_INFO("camera: cockpit camera update %s",
+                 state == 1 ? "paused" : state == 0 ? "driving" : "not running");
+    }
+    const ULONGLONG now = ::GetTickCount64();
+    if (state != 1) {
+        since = 0;
+        return false;
+    }
+    if (since == 0) since = now;
+    return now - since >= kPausedAfterMs;
+}
+
 bool GamePaused() {
+    if (vr12::CurrentGame().edition == vr12::Edition::GamePass) return GamePausedByCameraCalls();
+    return GamePausedByMarker();
+}
+
+bool GamePausedByMarker() {
     const auto* view = static_cast<const uint8_t*>(g_mainView.load());
     if (view == nullptr) return false;
     const void* marker = nullptr;
@@ -796,6 +863,8 @@ void Tick() {
         if (now && !down && g_mainView.load() != nullptr) {
             const auto* view = static_cast<const uint8_t*>(g_mainView.load());
             DumpObject(view);
+            RawDump(view);
+            fov::LogCallCounts("F12");
             for (const size_t at : {size_t{0x8}, size_t{0x2F0}}) {
                 const uint8_t* owner = nullptr;
                 __try {
@@ -840,7 +909,9 @@ void Tick() {
     const bool immersive = settled && established && !paused;
     if (immersive != g_immersive.exchange(immersive)) {
         GVR_INFO("camera: %s", immersive ? "main 3D view live -> immersive (head tracked)"
-                                         : cockpitOnly ? "cockpit camera not rendered -> virtual screen" : "no main 3D view -> virtual screen");
+                               : paused ? "game paused -> virtual screen"
+                               : cockpitOnly ? "cockpit camera not rendered -> virtual screen"
+                                             : "no main 3D view -> virtual screen");
         const unsigned rejected = g_mainRejected.exchange(0);
         if (!immersive) {
             GVR_INFO("camera: last main view %p seen %llu ms ago; %u later calls failed the test "

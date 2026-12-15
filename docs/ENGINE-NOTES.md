@@ -472,3 +472,21 @@ active. [S] log + xrsim eye dump; picture quality [H].
   this because the mod writes its resolution into UserConfigSelections.
   Fix: the mod now patches the Game Pass copy's settings file too (above);
   the VR menu also says when DLSS's output differs from the swapchain.
+- [S] Second headset run: VR while paused, flat screen while driving.
+  Cause: the pause signal (CPresentation +0x4A8, Pause section) does not
+  hold in the Game Pass copy: one race had it set while driving and zero
+  in the pause menu (inverted), another race had it zero throughout. Raw
+  dumps of the main view, CPresentation and CarPresentation in race and
+  pause (8 dumps, two races) showed no field that is stable across races.
+- [S] The cockpit camera's own calls do (per-slot call counters in the
+  CCamDriver stubs, 4.3 s windows, Game Pass race): slots 7, 9, 10, 67,
+  77, 89 run once a frame while driving and never in the pause menu;
+  slot 8 runs once a frame in the pause menu and never while driving.
+  The Game Pass copy uses "slot 8 and no slot 7 for 250 ms" as paused:
+  four pauses by Esc each went to the virtual screen and back (log), and
+  two more in an xrsim race, where the cockpit rendered 108 x 90.7
+  degrees head tracked as on Steam. The "renders at most 72" line in the
+  user's log was logged one frame after the FOV write, before the game
+  applied it; it is now logged only 10 frames after a write.
+- [S] Started from the Xbox app's package, the game drops XR_RUNTIME_JSON;
+  tests put the manifest path in `forzavr_xr_runtime.txt` beside the DLL.

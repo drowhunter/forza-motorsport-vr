@@ -6,6 +6,9 @@
 
 #include <windows.h>
 
+#include <cstdio>
+#include <string>
+
 #include "hooks/dx12_hooks.h"
 #include "hooks/monitor_spoof.h"
 #include "hooks/window_spoof.h"
@@ -48,6 +51,24 @@ DWORD WINAPI InitThread(LPVOID) {
 
 bool g_active = false;
 
+// Tests: forzavr_xr_runtime.txt next to the DLL names an OpenXR runtime
+// manifest for this process only (the Game Pass copy restarts itself through
+// its package, which drops an XR_RUNTIME_JSON set by the launcher).
+void UseTestRuntime() {
+    const std::wstring path = fmvr::ModuleFile(L"forzavr_xr_runtime.txt");
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, path.c_str(), L"rb") != 0 || file == nullptr) return;
+    char text[MAX_PATH] = {};
+    const size_t read = std::fread(text, 1, sizeof(text) - 1, file);
+    std::fclose(file);
+    std::string manifest(text, read);
+    while (!manifest.empty() && (manifest.back() == '\r' || manifest.back() == '\n' ||
+                                 manifest.back() == ' ')) {
+        manifest.pop_back();
+    }
+    if (!manifest.empty()) ::SetEnvironmentVariableA("XR_RUNTIME_JSON", manifest.c_str());
+}
+
 }  // namespace
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
@@ -59,6 +80,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
             if (!g_active) {
                 break;
             }
+            UseTestRuntime();
             fmvr::vr12::ApplyGameConfigAtStartup();
             // Before the game's code runs and looks Streamline up.
             if (fmvr::vr12::GetSettings().dlssGuides.load()) {

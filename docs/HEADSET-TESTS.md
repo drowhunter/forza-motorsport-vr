@@ -173,3 +173,12 @@ settings file was found). Restart the game, then race again:
 1. Immersive in the cockpit, no flicking back to the screen?
 2. Pause menu on the big virtual screen as on Steam?
 3. Sharp, with the VR menu showing DLSS output at the render size?
+
+Answers, round 7b (2026-12-14): in a race VR only while paused, flat
+screen while driving. Cause: the pause check (ENGINE-NOTES, Game Pass).
+Fixed and checked in xrsim.
+
+Round 7c (Game Pass): restart the game, then race:
+1. Head-tracked VR while driving, no switching to the flat screen?
+2. Pause menu on the virtual screen, back to VR on resume?
+3. Sharp picture (VR menu: DLSS output at the render size)?

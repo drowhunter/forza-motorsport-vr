@@ -265,3 +265,11 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     as the game wrote them in both copies' files), with windowed ("Native
     window resolution") and both motion blur options off as before.
     RTAO / RTGI quality are left to the user.
+
+41. **Pause on Game Pass from the cockpit camera's update calls**
+    (2026-12-14). The Steam copy's pause field (CPresentation +0x4A8) holds
+    unrelated values in the Game Pass copy. The Game Pass copy now counts
+    calls to CCamDriver slots 7 (driving) and 8 (pause menu) in the stubs
+    that already record the camera object (no game code changed). Steam
+    keeps the field, which was verified there; switching Steam too would
+    need its own test.
