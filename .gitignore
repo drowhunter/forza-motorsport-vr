@@ -1,0 +1,29 @@
+build/
+out/
+.vs/
+.vscode/
+CMakeUserPresets.json
+
+*.log
+*.user
+*.suo
+*.sdf
+*.opendb
+*.aps
+
+# Local overrides of the shipped config
+forzavr.local.ini
+
+# Local planning notes (kept out of history)
+#/plan*.md
+
+
+# PureDark's plugin, licence and readme: copied in locally for packaging,
+# shipped in the ForzaMotorsportVR ZIP, not committed. Only our notice is tracked.
+/THIRD_PARTY/PureDarkAFW/*
+!/THIRD_PARTY/PureDarkAFW/README.txt
+# OFXR-Bridge's release files (its ofxr folder and licence): copied in locally,
+# not committed. Only our notice is tracked.
+/THIRD_PARTY/OFXR-Bridge/*
+!/THIRD_PARTY/OFXR-Bridge/README.txt
+*.bak

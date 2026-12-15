@@ -1,0 +1,7 @@
+{
+  "game_dir": "Z:/SteamLibrary/steamapps/common/Forza Motorsport",
+  "exe": "forza_steamworks_release_final.exe",
+  "ghidra_dir": "C:/ProgramData/chocolatey/lib/ghidra/tools/ghidra_12.1.3_PUBLIC",
+  "work_dir": "build/camfind",
+  "openxr_runtime_json": "C:/Users/tj/.claude/skills/vr-mod/tools/xrsim/bin/x64/xrsim.json"
+}

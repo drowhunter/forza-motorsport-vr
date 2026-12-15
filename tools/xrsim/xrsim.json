@@ -1,0 +1,1 @@
+{ "file_format_version": "1.0.0", "runtime": { "name": "GridVR xrsim", "library_path": "./xrsim.dll" } }

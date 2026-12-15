@@ -1,0 +1,7 @@
+{
+  "game_dir": "D:/XboxGames/Forza Motorsport/Content",
+  "exe": "forza_gaming.desktop.x64_release_final.exe",
+  "ghidra_dir": "C:/ProgramData/chocolatey/lib/ghidra/tools/ghidra_12.1.3_PUBLIC",
+  "work_dir": "build/camfind",
+  "openxr_runtime_json": "C:/Users/tj/.claude/skills/vr-mod/tools/xrsim/bin/x64/xrsim.json"
+}
