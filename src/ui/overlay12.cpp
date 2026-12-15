@@ -327,10 +327,12 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
     // F10 is a system key: the default handling of its WM_SYSKEYUP enters the
     // window-menu loop, which holds the game's window thread (and with it the
     // game's frames) until another key ends it. The mod's own hotkeys never
-    // reach the game or the default handling.
+    // reach the game or the default handling, except Alt+F4 (F4 is the menu
+    // key), which Windows turns into closing the game.
     const bool systemKey = message == WM_SYSKEYDOWN || message == WM_SYSKEYUP ||
                            message == WM_SYSCHAR;
-    if (systemKey && (wParam == VK_F10 || IsModHotkey(static_cast<int>(wParam)))) {
+    const bool altF4 = wParam == VK_F4 && (lParam & (1 << 29)) != 0;
+    if (systemKey && !altF4 && (wParam == VK_F10 || IsModHotkey(static_cast<int>(wParam)))) {
         return 0;
     }
     if (hide) {
@@ -568,7 +570,7 @@ struct Hotkey {
 Hotkey* Hotkeys() {
     vr12::Settings& s = vr12::GetSettings();
     static Hotkey keys[kHotkeyCount] = {
-        {"Open / close this menu", &s.keyMenu, VK_F10, false},
+        {"Open / close this menu", &s.keyMenu, VK_F4, false},
         {"Recenter", &s.keyRecentre, VK_F5, false},
         {"Home position", &s.keySetCentre, VK_F6, false},
         {"Reset center", &s.keyResetCentre, VK_F7, false},
@@ -617,6 +619,8 @@ bool GameWindowInFront() {
 bool ComboDown(int combo) {
     if (!KeyIsDown(combo & 0xFF)) return false;
     const int modifiers = combo & kModifiers;
+    // Alt+F4 closes the game; it does not also open the menu.
+    if ((combo & 0xFF) == VK_F4 && modifiers == 0 && KeyIsDown(VK_MENU)) return false;
     return modifiers == 0 || (HeldModifiers() == modifiers && GameWindowInFront());
 }
 

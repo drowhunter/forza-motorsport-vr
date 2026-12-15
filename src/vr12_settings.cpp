@@ -71,7 +71,7 @@ void LoadSettings() {
     int frameGeneration = -1;      // from frame_generation
     int legacyFrameGeneration = -1;  // from afw_enabled / ofxr_enabled
     bool currentShortcuts = false;
-    bool currentMenuShortcut = false;
+    int menuShortcutVersion = 0;
     char line[128];
     while (std::fgets(line, sizeof(line), file) != nullptr) {
         unsigned colour = 0;
@@ -173,7 +173,7 @@ void LoadSettings() {
             s.afwMode.store(std::clamp(static_cast<int>(value), 1, 3));
         }
         if (std::strcmp(key, "shortcut_version") == 0) currentShortcuts = value >= 1;
-        if (std::strcmp(key, "menu_shortcut_version") == 0) currentMenuShortcut = value >= 1;
+        if (std::strcmp(key, "menu_shortcut_version") == 0) menuShortcutVersion = static_cast<int>(value);
         if (std::strcmp(key, "mirror_desktop") == 0) {
             s.mirrorDesktop.store(value != 0.0f);
         }
@@ -287,9 +287,12 @@ void LoadSettings() {
     // The OpenXR layer is chosen once, at instance creation, from this value.
     s.ofxrEnabled.store(mode == kFrameGenOfxrAer);
     SetFrameGeneration(mode);
-    if (!currentMenuShortcut && s.keyMenu.load() == VK_INSERT) {
-        s.keyMenu.store(VK_F10);
-        GVR_INFO("settings: migrated the default menu shortcut from Insert to F10");
+    // Old defaults: Insert (version 0), then F10 (version 1), which OFXR's
+    // own menu also uses.
+    if ((menuShortcutVersion < 1 && s.keyMenu.load() == VK_INSERT) ||
+        (menuShortcutVersion < 2 && s.keyMenu.load() == VK_F10)) {
+        s.keyMenu.store(VK_F4);
+        GVR_INFO("settings: migrated the default menu shortcut to F4");
     }
     if (!currentShortcuts) {
         s.keyRecentre.store(0x74);
@@ -297,7 +300,7 @@ void LoadSettings() {
         s.keyResetCentre.store(0x76);
         s.keyToggleHud.store(0x77);
         if (s.keyMenu.load() >= 0x74 && s.keyMenu.load() <= 0x77)
-            s.keyMenu.store(0x79);  // F10, clear of F5-F8 and OptiScaler's Insert.
+            s.keyMenu.store(VK_F4);  // clear of F5-F8, OptiScaler's Insert and OFXR's F10.
         GVR_INFO("settings: migrated shortcuts to F5/F6/F7/F8; save to keep custom bindings");
     }
     // A settings file from before the switch existed: a colour that was set
@@ -345,7 +348,7 @@ bool SaveSettings() {
     std::fprintf(file, "window_size = %d\n", s.windowSize.load());
     std::fprintf(file, "virtual_window = %d\n", s.virtualWindow.load() ? 1 : 0);
     std::fprintf(file, "key_menu = %d\n", s.keyMenu.load());
-    std::fprintf(file, "menu_shortcut_version = 1\n");
+    std::fprintf(file, "menu_shortcut_version = 2\n");
     std::fprintf(file, "key_recentre = %d\n", s.keyRecentre.load());
     std::fprintf(file, "shortcut_version = 1\n");
     std::fprintf(file, "key_set_centre = %d\n", s.keySetCentre.load());

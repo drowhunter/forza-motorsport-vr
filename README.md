@@ -8,6 +8,9 @@ Built from the GridLegendsVR mod: the same in-headset menu, recentring,
 alternate-eye stereo or mono rendering, and optional frame generation
 (PureDark AFW fed from the game's own DLSS inputs, or OFXR-Bridge AER).
 
+If you enjoy it, you can support the work on Ko-fi:
+[ko-fi.com/drowhunter](https://ko-fi.com/drowhunter)
+
 ## Supported game versions
 
 | Store | Game version | Tested |
@@ -66,7 +69,10 @@ puts back the Steam copy's original graphics settings.
 
 - Connect your headset and make sure its OpenXR runtime is active, then
   start the game from Steam or the Xbox app.
-- **F10**, or both thumbsticks pressed in, opens the VR menu.
+- **F4**, or both thumbsticks pressed in, opens the VR menu (F10 is
+  OFXR-Bridge's own menu; Alt+F4 still closes the game). Settings from an
+  earlier version that used F10 move to F4 by themselves; the key can be
+  changed on the VR menu's Hotkeys tab.
 - **F5** recentres, **F6** sets the home position, **F7** resets it,
   **F8** hides the HUD.
 - **Ctrl+Up/Down** raise or lower the seat, **Alt+Up/Down** move it forward
@@ -92,6 +98,10 @@ Package: run `make-dist.bat` (or `cmake --build build --config Release
 and a `forzavr.ini` with logging off. It needs PureDark's files in
 `THIRD_PARTY/PureDarkAFW` and an OFXR-Bridge 0.4.x release's `ofxr` files in
 `THIRD_PARTY/OFXR-Bridge`.
+
+## Support
+
+[ko-fi.com/drowhunter](https://ko-fi.com/drowhunter)
 
 ## Licence
 

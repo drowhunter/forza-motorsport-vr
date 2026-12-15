@@ -273,3 +273,9 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     that already record the camera object (no game code changed). Steam
     keeps the field, which was verified there; switching Steam too would
     need its own test.
+
+42. **VR menu key F4 instead of F10** (2026-12-15, user): F10 opens
+    OFXR-Bridge's own menu. Settings with menu_shortcut_version < 2 and
+    the menu key on F10 move to F4 (version 2 is saved). Alt+F4 is not
+    the menu: with Alt held F4 does not open it, and the window procedure
+    lets Alt+F4's system key messages through so Windows closes the game.

@@ -159,7 +159,8 @@ echo.
 echo   How to use it:
 echo     - Connect your headset and make sure its OpenXR runtime is active,
 echo       then start !GAME! from Steam or the Xbox app.
-echo     - F10, or both thumbsticks pressed in, opens the VR menu.
+echo     - F4, or both thumbsticks pressed in, opens the VR menu.
+echo       (Alt+F4 still closes the game.)
 echo     - F5 recentres. F6 sets home position. F7 resets it. F8 hides the HUD.
 echo     - Ctrl+Up/Down raise/lower the seat, Alt+Up/Down move it forward/back,
 echo       Ctrl+Left/Right move it side to side.

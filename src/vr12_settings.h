@@ -50,7 +50,7 @@ struct Settings {
     std::atomic<int> windowSize{1280};
     // Hotkeys, as Windows virtual-key codes; 0 = not bound. Rebound from the
     // overlay's Hotkeys tab.
-    std::atomic<int> keyMenu{0x79};         // F10
+    std::atomic<int> keyMenu{0x73};         // F4 (F10 is OFXR's menu key)
     std::atomic<int> keyRecentre{0x74};     // F5
     std::atomic<int> keySetCentre{0x75};    // F6 (home position)
     std::atomic<int> keyResetCentre{0x76};  // F7
