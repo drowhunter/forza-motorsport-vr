@@ -182,3 +182,7 @@ Round 7c (Game Pass): restart the game, then race:
 1. Head-tracked VR while driving, no switching to the flat screen?
 2. Pause menu on the virtual screen, back to VR on resume?
 3. Sharp picture (VR menu: DLSS output at the render size)?
+
+Answers, rounds 7b and 7c (2026-12-14, Game Pass, headset): stays in VR
+while driving, pause menu on the virtual screen and back to VR on resume,
+sharp picture: yes to all three in both rounds.

@@ -13,7 +13,7 @@ alternate-eye stereo or mono rendering, and optional frame generation
 | Store | Game version | Tested |
 |---|---|---|
 | Steam | 1.859.7102.0 (Steam build 18920732) | Yes: headset and simulated headset |
-| Xbox app / PC Game Pass | 1.859.7102.0 | The mod loads and starts with the game; in-race VR not yet tested in a headset |
+| Xbox app / PC Game Pass | 1.859.7102.0 | Tested in a headset: races, pause menu, picture |
 
 Other versions may break the mod after a game update. Single player and
 Free Play only; do not use the mod online.
