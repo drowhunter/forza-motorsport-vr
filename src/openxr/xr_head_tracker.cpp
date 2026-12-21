@@ -396,8 +396,50 @@ struct Tracker {
                 StopDiagnostics();
             }
         }
+        if (!diagnosticsActive) RecordTiming(entry, submitted, exit);
         diagnosticsLastEntry = entry;
         diagnosticsLastExit = exit;
+    }
+
+    // Without the OFXR capture (no OFXR, or its budget spent): a line every
+    // 5 seconds for the whole session, so a user's log shows what limits the
+    // frame rate: the game's own time between Presents, the copy and
+    // xrEndFrame, or the runtime's xrWaitFrame, and the display period the
+    // runtime asks for (11.1 ms at 90 Hz, doubled when it throttles).
+    static constexpr double kTimingLogMs = 5000;
+    double timingLastLog = 0;
+    double timingGame = 0, timingSubmit = 0, timingWait = 0, timingWorst = 0;
+    double timingPeriodMin = 0, timingPeriodMax = 0;
+    unsigned timingFrames = 0, timingSlow = 0;
+    void RecordTiming(double entry, double submitted, double exit) {
+        if (diagnosticsLastEntry > 0) {
+            const double frame = entry - diagnosticsLastEntry;
+            ++timingFrames;
+            timingGame += entry - diagnosticsLastExit;
+            timingSubmit += submitted - entry;
+            timingWait += exit - submitted;
+            timingWorst = (std::max)(timingWorst, frame);
+            if (frameState.predictedDisplayPeriod > 0) {
+                const double period = frameState.predictedDisplayPeriod / 1.0e6;
+                timingPeriodMin = timingPeriodMin > 0 ? (std::min)(timingPeriodMin, period) : period;
+                timingPeriodMax = (std::max)(timingPeriodMax, period);
+                if (frame > period * 1.5) ++timingSlow;
+            }
+        }
+        if (timingLastLog == 0) timingLastLog = entry;
+        if (entry - timingLastLog < kTimingLogMs || timingFrames == 0) return;
+        const double duration = entry - timingLastLog;
+        GVR_INFO("timing: %.1f fps, worst %.1f ms, %u frames over 1.5 periods; "
+                 "game %.1f, copy/end %.1f, wait/begin %.1f ms; runtime period %.1f-%.1f ms; "
+                 "session %d, headset %d",
+                 timingFrames * 1000.0 / duration, timingWorst, timingSlow,
+                 timingGame / timingFrames, timingSubmit / timingFrames, timingWait / timingFrames,
+                 timingPeriodMin, timingPeriodMax, running ? 1 : 0, g_headsetActive.load() ? 1 : 0);
+        LogFrameEnds();
+        timingLastLog = entry;
+        timingGame = timingSubmit = timingWait = timingWorst = 0;
+        timingPeriodMin = timingPeriodMax = 0;
+        timingFrames = timingSlow = 0;
     }
 
     bool CreateInstance() {
