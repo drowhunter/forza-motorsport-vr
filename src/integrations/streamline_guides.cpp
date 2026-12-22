@@ -490,6 +490,49 @@ int __cdecl DlssSetOptionsDetour(const void* viewport, const void* options) {
     return original != nullptr ? original(viewport, options) : -1;
 }
 
+// --- Reflex (frame-rate diagnostics) ---------------------------------------
+//
+// Streamline 2.2: slReflexSetOptions(const ReflexOptions&), slReflexSleep(
+// const FrameToken&). ReflexOptions: Base (32 bytes), uint32 mode @32 (0 off,
+// 1 low latency, 2 with boost), uint32 frameLimitUs @36, bool
+// useMarkersToOptimize @40, uint16 virtualKey @42, uint32 idThread @44.
+using ReflexSetOptionsFn = int(__cdecl*)(const void* options);
+using ReflexSleepFn = int(__cdecl*)(const void* frame);
+std::atomic<ReflexSetOptionsFn> g_reflexSetOptions{nullptr};
+std::atomic<ReflexSleepFn> g_reflexSleep{nullptr};
+std::atomic<uint64_t> g_reflexTicks{0};
+std::atomic<uint64_t> g_reflexWorst{0};
+std::atomic<uint32_t> g_reflexCalls{0};
+std::atomic<DWORD> g_reflexThread{0};
+
+int __cdecl ReflexSetOptionsDetour(const void* options) {
+    const ReflexSetOptionsFn original = g_reflexSetOptions.load();
+    if (original == nullptr) return -1;
+    uint32_t mode = 0, limit = 0;
+    if (!Read(options, 32, &mode) || !Read(options, 36, &limit)) return original(options);
+    static std::atomic<uint64_t> last{UINT64_MAX};
+    const uint64_t now = static_cast<uint64_t>(mode) << 32 | limit;
+    if (last.exchange(now) != now) {
+        GVR_INFO("reflex: the game sets mode %u, frame limit %u us", mode, limit);
+    }
+    return original(options);
+}
+
+int __cdecl ReflexSleepDetour(const void* frame) {
+    const ReflexSleepFn original = g_reflexSleep.load();
+    if (original == nullptr) return -1;
+    g_reflexThread.store(::GetCurrentThreadId(), std::memory_order_relaxed);
+    LARGE_INTEGER before, after;
+    ::QueryPerformanceCounter(&before);
+    const int result = original(frame);
+    ::QueryPerformanceCounter(&after);
+    const uint64_t ticks = static_cast<uint64_t>(after.QuadPart - before.QuadPart);
+    g_reflexTicks.fetch_add(ticks, std::memory_order_relaxed);
+    g_reflexCalls.fetch_add(1, std::memory_order_relaxed);
+    if (ticks > g_reflexWorst.load(std::memory_order_relaxed)) g_reflexWorst.store(ticks);
+    return result;
+}
+
 int __cdecl GetFeatureFunctionDetour(uint32_t feature, const char* name, void** function) {
     const GetFeatureFunctionFn original = g_getFeatureFunction.load();
     const int result = original != nullptr ? original(feature, name, function) : -1;
@@ -503,6 +546,14 @@ int __cdecl GetFeatureFunctionDetour(uint32_t feature, const char* name, void** 
     } else if (std::strcmp(name, "slDLSSSetOptions") == 0) {
         g_dlssSetOptions.store(reinterpret_cast<DlssSetOptionsFn>(*function));
         *function = reinterpret_cast<void*>(&DlssSetOptionsDetour);
+        GVR_INFO("streamline: %s wrapped", name);
+    } else if (std::strcmp(name, "slReflexSetOptions") == 0) {
+        g_reflexSetOptions.store(reinterpret_cast<ReflexSetOptionsFn>(*function));
+        *function = reinterpret_cast<void*>(&ReflexSetOptionsDetour);
+        GVR_INFO("streamline: %s wrapped", name);
+    } else if (std::strcmp(name, "slReflexSleep") == 0) {
+        g_reflexSleep.store(reinterpret_cast<ReflexSleepFn>(*function));
+        *function = reinterpret_cast<void*>(&ReflexSleepDetour);
         GVR_INFO("streamline: %s wrapped", name);
     }
     return result;
@@ -697,6 +748,20 @@ FARPROC WINAPI GetProcAddressDetour(HMODULE module, LPCSTR name) {
 void SetGuideConsumer(GuideCallback callback, void* context) {
     g_consumerContext.store(context);
     g_consumer.store(callback);
+}
+
+unsigned long ReflexThread() { return g_reflexThread.load(); }
+
+void LogReflexTiming(unsigned frames) {
+    LARGE_INTEGER frequency;
+    ::QueryPerformanceFrequency(&frequency);
+    const double toMs = 1000.0 / static_cast<double>(frequency.QuadPart);
+    const uint32_t calls = g_reflexCalls.exchange(0);
+    const uint64_t ticks = g_reflexTicks.exchange(0);
+    const uint64_t worst = g_reflexWorst.exchange(0);
+    if (frames == 0) return;
+    GVR_INFO("reflex: %u sleeps in %u frames, %.1f ms a frame, worst %.1f ms", calls, frames,
+             ticks * toMs / frames, worst * toMs);
 }
 
 void InstallEarly() {

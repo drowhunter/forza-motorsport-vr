@@ -19,6 +19,7 @@
 #include "common/xr_math.h"
 #include "common/recenter_origin.h"
 #include "hooks/dx12_hud_survey.h"
+#include "hooks/frame_probe.h"
 #include "openxr/hud_alpha_pass.h"
 #include "openxr/mono_view.h"
 #include "openxr/afr_pair.h"
@@ -450,12 +451,15 @@ struct Tracker {
             std::swap(present, g_presentTiming);
         }
         // Part of the "game" time above. Long here: the monitor's refresh or
-        // the driver holds the frame. Short while "game" is long: the game's
-        // own limiter, its CPU work, or its wait for the GPU.
+        // the driver holds the frame. Short does not clear the monitor: on
+        // D3D12 the GPU queue can wait for a free backbuffer instead, which
+        // the game then sees as a slow GPU (the "gpu:" line).
         GVR_INFO("present: blocked %.1f ms on average, worst %.1f ms, over 2 ms in %u of %u; "
                  "sync interval %u",
                  present.calls ? present.total / present.calls : 0.0, present.worst, present.slow,
                  present.calls, present.sync);
+        guides::LogReflexTiming(timingFrames);
+        frameprobe::OnTimingLine(timingFrames * 1000.0 / duration, timingPeriodMin);
         LogFrameEnds();
         timingLastLog = entry;
         timingGame = timingSubmit = timingWait = timingWorst = 0;

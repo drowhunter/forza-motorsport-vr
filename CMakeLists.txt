@@ -71,6 +71,8 @@ add_library(ForzaMotorsportVR SHARED
     src/hooks/dx12_shader_hunter.cpp
     src/hooks/forza_camera_hook.cpp
     src/hooks/forza_fov.cpp
+    src/hooks/frame_probe.cpp
+    src/hooks/forza_frame_limit.cpp
     src/memory/dx12_camera_transform.cpp
 
     src/openxr/xr_head_tracker.cpp

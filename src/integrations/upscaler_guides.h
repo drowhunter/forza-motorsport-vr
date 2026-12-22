@@ -66,6 +66,11 @@ void InstallEarly();
 // export table, and logs what was seen. Cheap after the first second.
 void Poll();
 
+// Logs the time the game spent in slReflexSleep since the last call.
+void LogReflexTiming(unsigned frames);
+// The game thread that calls slReflexSleep (once per frame), or 0.
+unsigned long ReflexThread();
+
 // True once slEvaluateFeature is wrapped.
 bool Hooked();
 // DLSS evaluations seen by the hook.

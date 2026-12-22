@@ -490,3 +490,38 @@ active. [S] log + xrsim eye dump; picture quality [H].
   applied it; it is now logged only 10 frames after a write.
 - [S] Started from the Xbox app's package, the game drops XR_RUNTIME_JSON;
   tests put the manifest path in `forzavr_xr_runtime.txt` beside the DLL.
+
+## Frame limiter (2026-12-22)
+
+Read from the live Game Pass exe (own launch, no debugger) and tested in
+xrsim, menus, desktop at 60 Hz.
+
+- [S] Class `Frame11` (member +0x68 of the application object `CForza`),
+  vtable slot 83 is the limiter. It picks a mode, stores it at +0x1834,
+  and waits (Sleep(1), then a spin) until the mode's time has passed since
+  the start in a timer object at +0x16A8, then restarts the timer. It runs
+  on the frame thread, so it shows as "game" time, not as Present time.
+- [S] Modes: 0 unlocked, 1 the monitor's rate, 30/31, 60/61, 144
+  multiplayer. **Unlocked is a limit too**: 1.1 x the recent frame rate, at
+  least 60. In multiplayer (two flags behind a static pointer) an unlocked
+  game is limited to 60, or to a part of the monitor's rate.
+- [S] A 60 fps limit gives what the Game Pass user reported: full rate in
+  the intro, about 60 once the menu has loaded, Present and the copy short
+  (120 -> 60 fps on the simulated 120 Hz headset). Which mode that user's
+  game is in is not known yet; the log now says.
+- [S] Separate cause of the same number: with vsync off but without
+  DXGI_PRESENT_ALLOW_TEARING, a 60 Hz desktop holds the GPU queue to 60
+  (GPU done 16.3 ms after Present, 0.0 with the flag). The Present call
+  itself stays at 0.2 ms, so a short Present does not clear the monitor.
+  The game sets the flag when unlocked and not with a frame-rate target.
+- [S] Changing slot 83 in Frame11's vtable makes the game exit after about
+  30 s, three runs of three, also with a detour that only passes on. The
+  timer's clock pointer (timer +0x58, in the object) can be replaced.
+- [S] Moving the timer's start back from Present comes too late in the
+  frame: 68 fps. With the clock jumping ahead: 120 fps, limit set to 60
+  (menus, race, pause and resume on Game Pass).
+- [S] The limiter must stay on while nothing is presented. Skipped on every
+  look at the time, the frame thread made 9 passes per shown frame (1 to 1.5
+  normally) and the game hung while a track loaded. One skip per Present:
+  loads normally.
+- [S] Reflex: the game sets mode 0 and no limit; not involved here.

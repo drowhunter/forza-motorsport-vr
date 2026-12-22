@@ -56,7 +56,7 @@ Each time the game starts, the mod sets these in the game's settings file
 | Display mode | Windowed | Resolution then shows "Native window resolution": the game renders at the size the mod gives its window, the headset's render size |
 | Motion blur, Motion blur in cockpit | Off | Blur smears between frames that belong to different eyes |
 | Ray tracing | Off | Frame time the headset needs |
-| Performance target | Unlocked | A target caps the game below the headset's refresh rate |
+| Performance target | Unlocked | A target caps the game below the headset's refresh rate. The mod also skips the game's own frame limiter while the headset is on (not in multiplayer) |
 
 ## Update or uninstall
 

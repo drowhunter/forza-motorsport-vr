@@ -17,7 +17,9 @@ for i in $(seq 1 60); do grep -q "GetDisplayModeList" "$G/forzavr.log" && break;
 # for the first Present, and for the OpenXR session when one is starting.
 for i in $(seq 1 240); do grep -q "Present #0" "$G/forzavr.log" && break; sleep 5; done
 grep -q "Present #0" "$G/forzavr.log" || { echo "no Present after 20 min"; exit 1; }
-sleep 30
+# Then the title screen: 30 s after Present was too early once (2026-12-22),
+# the keys went to Buy Car. Nine 5-second timing lines is late enough.
+for i in $(seq 1 60); do [ "$(grep -c "timing:" "$G/forzavr.log")" -ge 9 ] && break; sleep 2; done
 set -e; $K enter; sleep 10; $K down,enter; sleep 3; $K down,down,down,enter; sleep 5; $K enter; sleep 5
 $K down,enter; sleep 5; python $S/event.py; $K enter; sleep 3; $K enter; sleep 80; $K enter; sleep 30
 $V game shot route_end

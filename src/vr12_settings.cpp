@@ -130,6 +130,12 @@ void LoadSettings() {
                 GVR_WARN("invalid centre_view: expected 0 or 1; keeping prior value");
             }
         }
+        if (std::strcmp(key, "present_tearing") == 0) {
+            s.presentTearing.store(value != 0.0f);
+        }
+        if (std::strcmp(key, "uncap_frame_rate") == 0) {
+            s.uncapFrameRate.store(value != 0.0f);
+        }
         if (std::strcmp(key, "ofxr_diagnostics") == 0) {
             if (value == 0.0f || value == 1.0f) {
                 s.ofxrDiagnostics.store(value == 1.0f);
@@ -340,6 +346,8 @@ bool SaveSettings() {
     }
     std::fprintf(file, "afw_mode = %d\n", s.afwMode.load());
     std::fprintf(file, "afw_near = %.3f\n", s.afwNear.load());
+    std::fprintf(file, "present_tearing = %d\n", s.presentTearing.load() ? 1 : 0);
+    std::fprintf(file, "uncap_frame_rate = %d\n", s.uncapFrameRate.load() ? 1 : 0);
     std::fprintf(file, "ofxr_diagnostics = %d\n", s.ofxrDiagnostics.load() ? 1 : 0);
     std::fprintf(file, "ofxr_backend = %d\n", s.ofxrBackend.load());
     std::fprintf(file, "ofxr_scale = %d\n", s.ofxrScale.load());

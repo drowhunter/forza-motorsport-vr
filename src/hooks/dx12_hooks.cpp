@@ -17,6 +17,8 @@
 #include <string>
 
 #include "hooks/forza_camera_hook.h"
+#include "hooks/forza_frame_limit.h"
+#include "hooks/frame_probe.h"
 #include "proxy/proxy.h"
 #include "hooks/dx12_hud_survey.h"
 #include "vr12_settings.h"
@@ -1467,6 +1469,15 @@ void LogMonitorRefresh() {
         !::EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode)) {
         return;
     }
+    // The real window: only the game's own GetWindowRect import is spoofed.
+    RECT rect{};
+    static RECT lastRect{};
+    if (::GetWindowRect(window, &rect) && !::EqualRect(&rect, &lastRect)) {
+        lastRect = rect;
+        GVR_INFO("monitor: window now at %ld,%ld, %ldx%ld, in front %d", rect.left, rect.top,
+                 rect.right - rect.left, rect.bottom - rect.top,
+                 ::GetForegroundWindow() == window ? 1 : 0);
+    }
     static DEVMODEW last{};
     static std::wstring lastDevice;
     if (lastDevice == info.szDevice && last.dmDisplayFrequency == mode.dmDisplayFrequency &&
@@ -1483,6 +1494,7 @@ DWORD WINAPI PresentWatchdog(void*) {
     bool reported = false;
     for (;;) {
         ::Sleep(1000);
+        forza::FindFrameLimiter();
         if (vr12::GetSettings().logEnabled.load()) {
             LogMonitorRefresh();
             vr12::PollGameConfig();
@@ -1545,6 +1557,7 @@ UINT BeforePresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
     // Developer test keys for the camera path (Debug tab).
     mem::PollCameraTransformTestKey();
     forza::Tick();
+    forza::SkipFrameLimit();
     dev::PollHuntCommand();
 
     HudSurveyOnPresent(swapChain);
@@ -1597,11 +1610,39 @@ HRESULT TimedPresent(UINT syncInterval, Call&& call) {
     return result;
 }
 
+// The flags to present with; logs how the game presents, when it changes.
+// With its frame rate unlocked the game asks for sync 0 with
+// DXGI_PRESENT_ALLOW_TEARING (0x200), with a frame-rate target sync 0 without
+// it, and then a 60 Hz desktop holds the GPU queue to 60 (measured
+// 2026-12-22). The flag is only valid windowed, without vsync, on a swapchain
+// made for it.
+UINT PresentFlags(IDXGISwapChain* swapChain, UINT gameSync, UINT sync, UINT flags) {
+    UINT used = flags;
+    DXGI_SWAP_CHAIN_DESC desc{};
+    if (vr12::GetSettings().presentTearing.load() && sync == 0 &&
+        xr12::GetStats().sessionRunning && SUCCEEDED(swapChain->GetDesc(&desc)) &&
+        desc.Windowed && (desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0) {
+        used |= DXGI_PRESENT_ALLOW_TEARING;
+    }
+    static std::atomic<uint64_t> last{UINT64_MAX};
+    const uint64_t now = static_cast<uint64_t>(gameSync & 0xF) << 48 |
+                         static_cast<uint64_t>(sync & 0xF) << 40 |
+                         static_cast<uint64_t>(flags & 0xFFFF) << 16 | (used & 0xFFFF);
+    if (last.exchange(now) != now) {
+        GVR_INFO("Present: the game asks sync %u flags 0x%x; used sync %u flags 0x%x", gameSync,
+                 flags, sync, used);
+    }
+    return used;
+}
+
 HRESULT STDMETHODCALLTYPE PresentDetour(IDXGISwapChain* swapChain, UINT syncInterval,
                                         UINT flags) {
     const auto original = g_presentHook.Original<PFN_Present>();
     if (flags & DXGI_PRESENT_TEST) return original(swapChain, syncInterval, flags);
+    const UINT gameSync = syncInterval;
     syncInterval = BeforePresent(swapChain, syncInterval, flags);
+    flags = PresentFlags(swapChain, gameSync, syncInterval, flags);
+    if (vr12::GetSettings().logEnabled.load()) frameprobe::MarkFrame(g_gameQueue);
     return TimedPresent(syncInterval, [&] { return original(swapChain, syncInterval, flags); });
 }
 
@@ -1611,7 +1652,10 @@ HRESULT STDMETHODCALLTYPE Present1Detour(IDXGISwapChain1* swapChain, UINT syncIn
                                          UINT flags, const DXGI_PRESENT_PARAMETERS* params) {
     const auto original = g_present1Hook.Original<PFN_Present1>();
     if (flags & DXGI_PRESENT_TEST) return original(swapChain, syncInterval, flags, params);
+    const UINT gameSync = syncInterval;
     syncInterval = BeforePresent(swapChain, syncInterval, flags);
+    flags = PresentFlags(swapChain, gameSync, syncInterval, flags);
+    if (vr12::GetSettings().logEnabled.load()) frameprobe::MarkFrame(g_gameQueue);
     return TimedPresent(syncInterval,
                         [&] { return original(swapChain, syncInterval, flags, params); });
 }

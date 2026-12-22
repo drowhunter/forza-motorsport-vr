@@ -158,6 +158,12 @@ struct Settings {
     // loaded and the head tracker submits fresh left/right pairs. Startup-only.
     std::atomic<bool> ofxrEnabled{false};
     std::atomic<bool> ofxrDiagnostics{false};
+    // Present with DXGI_PRESENT_ALLOW_TEARING while the headset runs. Without
+    // it the monitor holds one of the game's two backbuffers and a 60 Hz
+    // desktop caps the game at 60 even with vsync off (docs/DECISIONS.md 43).
+    std::atomic<bool> presentTearing{true};
+    // Skip the game's own frame limiter while the headset runs (DECISIONS 44).
+    std::atomic<bool> uncapFrameRate{true};
     // AER generator settings written to the private OFXR profile at start.
     std::atomic<int> ofxrBackend{0};  // 0 FidelityFX, 1 NVIDIA optical flow
     std::atomic<int> ofxrScale{2};    // flow input scale: 0 100%, 1 75%, 2 50%, 3 25%

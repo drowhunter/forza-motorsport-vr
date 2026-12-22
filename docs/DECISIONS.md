@@ -279,3 +279,15 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     the menu key on F10 move to F4 (version 2 is saved). Alt+F4 is not
     the menu: with Alt held F4 does not open it, and the window procedure
     lets Alt+F4's system key messages through so Windows closes the game.
+
+43. **Present with tearing allowed while the headset runs** (2026-12-22,
+    `present_tearing = 1`, default). The headset paces the game; without
+    the flag a 60 Hz desktop still could (ENGINE-NOTES, Frame limiter).
+    Costs possible tearing in the desktop window only.
+
+44. **Skip the game's frame limiter while the headset runs** (2026-12-22,
+    `uncap_frame_rate = 1`, default). Done through the limiter's own clock
+    pointer, in the object, once per Present (skipping without that
+    bound hung a track load). Rejected: a vtable hook (the game exits), and
+    moving the start time from Present (too late). The multiplayer limit is
+    the game's rule for online races and stays in force.
