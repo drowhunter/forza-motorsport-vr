@@ -120,6 +120,15 @@ void __cdecl CaptureAfwGuides(const guides::Guides* incoming, void*) {
     g_afwInputs.Capture(*incoming, serial, eye);
 }
 
+// The game's real Present calls since the last timing line (OnPresented).
+struct PresentTiming {
+    double total = 0, worst = 0;
+    unsigned calls = 0, slow = 0;  // slow: blocked for over 2 ms
+    unsigned sync = 0;
+};
+std::mutex g_presentTimingMutex;
+PresentTiming g_presentTiming;
+
 // Performance readout for the overlay. Written on the present thread.
 std::mutex g_statsMutex;
 Stats g_stats;
@@ -435,6 +444,18 @@ struct Tracker {
                  timingFrames * 1000.0 / duration, timingWorst, timingSlow,
                  timingGame / timingFrames, timingSubmit / timingFrames, timingWait / timingFrames,
                  timingPeriodMin, timingPeriodMax, running ? 1 : 0, g_headsetActive.load() ? 1 : 0);
+        PresentTiming present;
+        {
+            std::lock_guard<std::mutex> lock(g_presentTimingMutex);
+            std::swap(present, g_presentTiming);
+        }
+        // Part of the "game" time above. Long here: the monitor's refresh or
+        // the driver holds the frame. Short while "game" is long: the game's
+        // own limiter, its CPU work, or its wait for the GPU.
+        GVR_INFO("present: blocked %.1f ms on average, worst %.1f ms, over 2 ms in %u of %u; "
+                 "sync interval %u",
+                 present.calls ? present.total / present.calls : 0.0, present.worst, present.slow,
+                 present.calls, present.sync);
         LogFrameEnds();
         timingLastLog = entry;
         timingGame = timingSubmit = timingWait = timingWorst = 0;
@@ -2359,6 +2380,15 @@ void StopHeadTracker() {
     // Only a flag: this runs from DllMain at process exit, where joining a
     // thread or calling into the runtime is not safe.
     g_stop.store(true);
+}
+
+void OnPresented(double blockedMs, unsigned syncInterval) {
+    std::lock_guard<std::mutex> lock(g_presentTimingMutex);
+    g_presentTiming.total += blockedMs;
+    g_presentTiming.worst = (std::max)(g_presentTiming.worst, blockedMs);
+    ++g_presentTiming.calls;
+    if (blockedMs > 2.0) ++g_presentTiming.slow;
+    g_presentTiming.sync = syncInterval;
 }
 
 void OnPresent(IDXGISwapChain* swapChain) {

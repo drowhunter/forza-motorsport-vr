@@ -47,6 +47,10 @@ void StopHeadTracker();
 // session is running.
 void OnPresent(IDXGISwapChain* swapChain);
 
+// Call after the real Present, with how long it blocked and the sync interval
+// it was given. For the timing lines in the log.
+void OnPresented(double blockedMs, unsigned syncInterval);
+
 void SetImmersive(bool immersive);
 
 // What the game should render next, in immersive mode.

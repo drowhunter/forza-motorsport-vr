@@ -41,6 +41,8 @@ DWORD WINAPI InitThread(LPVOID) {
     GVR_INFO("ForzaMotorsportVR %s starting in %ls", FMVR_VERSION, ProcessName().c_str());
     GVR_INFO("game directory: %ls", ModuleDirectory().c_str());
 
+    vr12::LogStartupConfig();
+
     if (!hooks12::InstallDx12Hooks()) {
         GVR_ERROR("dx12 hook installation failed; running as a plain forwarding proxy");
         return 1;

@@ -14,6 +14,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <string>
 
 #include "hooks/forza_camera_hook.h"
 #include "proxy/proxy.h"
@@ -25,6 +26,7 @@
 #include "memory/dx12_camera_transform.h"
 #include "openxr/xr_head_tracker.h"
 #include "vr12_game.h"
+#include "vr12_game_config.h"
 #include "ui/overlay12.h"
 #include "integrations/upscaler_guides.h"
 #include "integrations/afw_inputs.h"
@@ -1449,10 +1451,42 @@ void LogThreadStack(DWORD threadId) {
     ::CloseHandle(thread);
 }
 
+// The window the game presents to.
+std::atomic<HWND> g_presentWindow{nullptr};
+
+// The refresh rate of the monitor the game's window is on, when it changes.
+// Our own import of EnumDisplaySettings is not spoofed (only the game's is).
+void LogMonitorRefresh() {
+    const HWND window = g_presentWindow.load();
+    if (window == nullptr) return;
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    if (!::GetMonitorInfoW(::MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info) ||
+        !::EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode)) {
+        return;
+    }
+    static DEVMODEW last{};
+    static std::wstring lastDevice;
+    if (lastDevice == info.szDevice && last.dmDisplayFrequency == mode.dmDisplayFrequency &&
+        last.dmPelsWidth == mode.dmPelsWidth && last.dmPelsHeight == mode.dmPelsHeight) {
+        return;
+    }
+    last = mode;
+    lastDevice = info.szDevice;
+    GVR_INFO("monitor: the game's window is on %ls, %lux%lu at %lu Hz", info.szDevice,
+             mode.dmPelsWidth, mode.dmPelsHeight, mode.dmDisplayFrequency);
+}
+
 DWORD WINAPI PresentWatchdog(void*) {
     bool reported = false;
     for (;;) {
         ::Sleep(1000);
+        if (vr12::GetSettings().logEnabled.load()) {
+            LogMonitorRefresh();
+            vr12::PollGameConfig();
+        }
         const ULONGLONG last = g_lastPresent.load();
         if (last == 0) continue;
         const bool stalled = ::GetTickCount64() - last > 4000;
@@ -1498,6 +1532,8 @@ UINT BeforePresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
     g_frameCounter.fetch_add(1, std::memory_order_relaxed);
     g_presentThread.store(::GetCurrentThreadId());
     g_lastPresent.store(::GetTickCount64());
+    DXGI_SWAP_CHAIN_DESC desc{};
+    if (SUCCEEDED(swapChain->GetDesc(&desc))) g_presentWindow.store(desc.OutputWindow);
     {
         static std::once_flag once;
         std::call_once(once, [] {
@@ -1548,12 +1584,25 @@ UINT BeforePresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
     return xr12::GetStats().sessionRunning ? 0u : syncInterval;
 }
 
+// Runs the real Present and reports how long it blocked.
+template <typename Call>
+HRESULT TimedPresent(UINT syncInterval, Call&& call) {
+    LARGE_INTEGER frequency, before, after;
+    ::QueryPerformanceFrequency(&frequency);
+    ::QueryPerformanceCounter(&before);
+    const HRESULT result = call();
+    ::QueryPerformanceCounter(&after);
+    xr12::OnPresented((after.QuadPart - before.QuadPart) * 1000.0 / frequency.QuadPart,
+                      syncInterval);
+    return result;
+}
+
 HRESULT STDMETHODCALLTYPE PresentDetour(IDXGISwapChain* swapChain, UINT syncInterval,
                                         UINT flags) {
     const auto original = g_presentHook.Original<PFN_Present>();
     if (flags & DXGI_PRESENT_TEST) return original(swapChain, syncInterval, flags);
     syncInterval = BeforePresent(swapChain, syncInterval, flags);
-    return original(swapChain, syncInterval, flags);
+    return TimedPresent(syncInterval, [&] { return original(swapChain, syncInterval, flags); });
 }
 
 // Forza's earlier VR attempt saw both Present and Present1 in use
@@ -1563,7 +1612,8 @@ HRESULT STDMETHODCALLTYPE Present1Detour(IDXGISwapChain1* swapChain, UINT syncIn
     const auto original = g_present1Hook.Original<PFN_Present1>();
     if (flags & DXGI_PRESENT_TEST) return original(swapChain, syncInterval, flags, params);
     syncInterval = BeforePresent(swapChain, syncInterval, flags);
-    return original(swapChain, syncInterval, flags, params);
+    return TimedPresent(syncInterval,
+                        [&] { return original(swapChain, syncInterval, flags, params); });
 }
 
 // IDXGISwapChain::ResizeBuffers (13) and IDXGISwapChain3::ResizeBuffers1

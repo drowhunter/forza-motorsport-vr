@@ -12,4 +12,11 @@ bool ApplyRenderSize(int size);
 // From DllMain, before the game reads its config. Loads forzavr.ini.
 void ApplyGameConfigAtStartup();
 
+// What ApplyGameConfigAtStartup did; the log is not open yet when it runs.
+void LogStartupConfig();
+
+// Logs the settings that affect the frame rate whenever the game has
+// rewritten the file. Call about once a second, not from the game's threads.
+void PollGameConfig();
+
 }  // namespace fmvr::vr12

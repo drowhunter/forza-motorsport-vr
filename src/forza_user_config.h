@@ -27,6 +27,20 @@ inline bool SetXmlValue(std::string* text, const std::string& prefix, const std:
     return true;
 }
 
+// The value of an <option> element, or "(missing)".
+inline std::string GetOption(const std::string& text, const char* id) {
+    const size_t tag = text.find(std::string("<option id=\"") + id + "\" ");
+    if (tag == std::string::npos) return "(missing)";
+    const size_t end = text.find('>', tag);
+    const std::string key = "value=\"";
+    const size_t at = text.find(key, tag);
+    if (end == std::string::npos || at == std::string::npos || at > end) return "(missing)";
+    const size_t begin = at + key.size();
+    const size_t close = text.find('"', begin);
+    if (close == std::string::npos || close > end) return "(missing)";
+    return text.substr(begin, close - begin);
+}
+
 inline bool SetOption(std::string* text, const char* id, const std::string& value) {
     return SetXmlValue(text, std::string("<option id=\"") + id + "\" ", value);
 }

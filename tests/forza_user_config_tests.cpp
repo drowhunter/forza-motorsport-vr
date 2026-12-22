@@ -23,6 +23,13 @@ int main() {
         "    <option id=\"IDS_Framerate_Label\" value=\"IDS_Framerate60\"/>\r\n"
         "  </selections>\r\n</UserConfig>\r\n";
 
+    using fmvr::vr12::GetOption;
+    Require(GetOption(original, "IDS_Framerate_Label") == "IDS_Framerate60", "read an option");
+    Require(GetOption(original, "IDS_NotThere_Label") == "(missing)", "missing option");
+    Require(GetOption("<option id=\"IDS_A\" />\n<option id=\"IDS_B\" value=\"x\"/>", "IDS_A") ==
+                "(missing)",
+            "never reads the next element's value");
+
     std::string text = original;
     Require(PatchUserConfig(&text, 2880), "first patch changes the file");
     Require(text.find("<Fullscreen value=\"0\"/>") != std::string::npos, "windowed");

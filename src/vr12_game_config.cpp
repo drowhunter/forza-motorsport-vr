@@ -23,7 +23,8 @@ constexpr wchar_t kGamePassConfigRelative[] =
     L"UserConfigSelections";
 
 bool ReadFile(const std::wstring& path, std::string* out) {
-    const HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+    const HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) return false;
     const DWORD size = ::GetFileSize(file, nullptr);
@@ -69,18 +70,41 @@ std::wstring ConfigPath() {
                                                   : kSteamConfigRelative);
 }
 
+// Written in DllMain, read once by the init thread, for the log.
+struct StartupResult {
+    std::string outcome = "not run";
+    std::string framerateBefore;
+    DWORD error = 0;
+};
+StartupResult g_startup;
+
 // False if the file is not there (the game writes it on its first run). The
 // first time, the untouched file is kept beside it as *.fmvr-backup.
 bool ApplyToConfig(int size) {
     const std::wstring path = ConfigPath();
     std::string text;
-    if (path.empty() || !ReadFile(path, &text)) return false;
+    g_startup = {};
+    if (path.empty() || !ReadFile(path, &text)) {
+        g_startup.error = ::GetLastError();
+        g_startup.outcome = "settings file not readable";
+        return false;
+    }
+    g_startup.framerateBefore = GetOption(text, "IDS_Framerate_Label");
     const std::wstring backup = path + L".fmvr-backup";
     if (::GetFileAttributesW(backup.c_str()) == INVALID_FILE_ATTRIBUTES) {
         ::CopyFileW(path.c_str(), backup.c_str(), TRUE);
     }
-    if (!PatchUserConfig(&text, size)) return true;  // already as wanted
-    return WriteFile(path, text);
+    if (!PatchUserConfig(&text, size)) {
+        g_startup.outcome = size == 0 ? "left alone (render_size = 0)" : "already as wanted";
+        return true;
+    }
+    if (!WriteFile(path, text)) {
+        g_startup.error = ::GetLastError();
+        g_startup.outcome = "could not write the settings file";
+        return false;
+    }
+    g_startup.outcome = "updated";
+    return true;
 }
 
 }  // namespace
@@ -98,6 +122,33 @@ bool ApplyRenderSize(int size) {
 void ApplyGameConfigAtStartup() {
     LoadSettings();
     ApplyToConfig(GetSettings().renderSize.load());
+}
+
+void LogStartupConfig() {
+    GVR_INFO("game config: at startup: %s (error %lu); frame-rate target was %s",
+             g_startup.outcome.c_str(), g_startup.error,
+             g_startup.framerateBefore.empty() ? "unknown" : g_startup.framerateBefore.c_str());
+}
+
+void PollGameConfig() {
+    static const std::wstring path = ConfigPath();
+    static FILETIME seen{};
+    static std::string last;
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (path.empty() || !::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return;
+    if (::CompareFileTime(&data.ftLastWriteTime, &seen) == 0) return;
+    std::string text;
+    if (!ReadFile(path, &text) || text.empty()) return;  // being written: try again
+    seen = data.ftLastWriteTime;
+    std::string now;
+    for (const char* id : {"IDS_Framerate_Label", "IDS_Fullscreen_Label", "IDS_Resolution_Label",
+                           "IDS_DLSSMode_Label", "IDS_FSR2Mode_Label",
+                           "IDS_RaytracingQuality_Label"}) {
+        now += std::string(now.empty() ? "" : ", ") + id + "=" + GetOption(text, id);
+    }
+    if (now == last) return;
+    last = now;
+    GVR_INFO("game config: file now has %s", now.c_str());
 }
 
 }  // namespace fmvr::vr12
