@@ -5,10 +5,12 @@
 //
 // The wait runs before the head tracker's own (xrWaitFrame), and a limit that
 // is not a divisor of the headset's rate drops frames for good. The timer
-// object holds a pointer to the function it reads the time with; it is given
-// one that jumps ahead once per presented frame, so that the limiter finds
-// nothing left to wait for. (Moving the start time from Present comes too late
-// in the frame: 68 fps instead of 120.) The mode stays the game's.
+// object holds a pointer to the function it reads the time with. Ours waits
+// until 5 ms have passed since the start, then moves the start back a second:
+// the limiter finds its own, longer time over. The mode stays the game's.
+//
+// A shorter limit rather than none: with none the frame thread runs about nine
+// passes per shown frame, and the game hung while a track loaded.
 //
 // Data only, on purpose: the game exits after about 30 s when Frame11's vtable
 // is changed, even by a detour that only passes on (measured 2026-12-22).
@@ -43,23 +45,29 @@ uint32_t g_clockOffset = 0;
 
 using ClockFn = double(__fastcall*)(void* timer);
 ClockFn g_clock = nullptr;
-// Set by each Present, used up by the limiter's next look at the time (it keeps
-// looking while it waits). One skip per shown frame: while a track loads and
-// nothing is shown, the game's own limit applies.
 std::atomic<bool> g_skip{false};
-constexpr double kSkipSeconds = 0.1;  // longer than a frame at the lowest limit, 30 fps
-// Seconds the timer runs ahead. Never taken back, or the limiter would see a
-// start time in the future and wait for it.
-std::atomic<double> g_ahead{0.0};
+// 200 passes a second: above any headset's rate, and not much more than the
+// game's own when it is unlocked.
+constexpr double kShortestPass = 0.005;
 
+// The timer's first field is its start time. The limiter reads the time (first
+// to compute its wait, then until the time is over) and subtracts the start
+// after this returns; its restart reads the time once more and stores it.
 double __fastcall ClockDetour(void* timer) {
-    double ahead = g_ahead.load(std::memory_order_relaxed);
-    if (g_skip.exchange(false, std::memory_order_relaxed)) {
-        ahead += kSkipSeconds;
-        g_ahead.store(ahead, std::memory_order_relaxed);
+    double time = g_clock(timer);
+    if (!g_skip.load(std::memory_order_relaxed)) return time;
+    auto* start = static_cast<double*>(timer);
+    const double passed = time - *start;
+    // Moved back already (this is the restart), or not a running timer.
+    if (passed < 0.0 || passed >= 1.0) return time;
+    while (time - *start < kShortestPass) {
+        ::Sleep(1);
+        time = g_clock(timer);
     }
-    return g_clock(timer) + ahead;
+    *start = time - 1.0;
+    return time;
 }
+
 // Where the game keeps the pointer to { bool multiplayerLimitDisabled,
 // bool inMultiplayer }.
 const unsigned char* const* g_multiplayer = nullptr;

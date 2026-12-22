@@ -529,6 +529,14 @@ xrsim, menus, desktop at 60 Hz.
   mode 61, skipped). 60 without a headset session. With the game unlocked
   the limit does not bind here and both copies run at 120, pause and resume
   included.
+- [S] Several skips per Present are no answer either: 120 fps, but 5% (4
+  skips) to 8% (8 skips) of the frames late. Running the clock faster: 80 fps,
+  because the limiter turns its first look at the time into a fixed sleep.
+- [S] **0.1.3: our own 5 ms wait in place of the limiter's** (the clock
+  function waits, then moves the start back). About 1.5 passes per shown
+  frame. Limit really set to 60 (mode 61), Game Pass, 120 Hz xrsim: 120 fps in
+  menus, track load, race, pause and resume, 0 to 3 late frames per 600 once
+  loaded.
 - [S] To test with a limit, set it in the game's settings file **and** run
   with `render_size = 0`: otherwise the mod puts the file back to Unlocked
   at launch. An earlier "race at 60" ran unlocked for that reason; check for
