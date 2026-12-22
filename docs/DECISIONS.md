@@ -288,6 +288,7 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
 44. **Skip the game's frame limiter while the headset runs** (2026-12-22,
     `uncap_frame_rate = 1`, default). Done through the limiter's own clock
     pointer, in the object, once per Present (skipping without that
-    bound hung a track load). Rejected: a vtable hook (the game exits), and
+    bound hung a track load; one per Present only gives 66-68 fps
+    against a real 60 fps limit, open). Rejected: a vtable hook (the game exits), and
     moving the start time from Present (too late). The multiplayer limit is
     the game's rule for online races and stays in force.

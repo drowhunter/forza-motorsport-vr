@@ -518,10 +518,19 @@ xrsim, menus, desktop at 60 Hz.
   30 s, three runs of three, also with a detour that only passes on. The
   timer's clock pointer (timer +0x58, in the object) can be replaced.
 - [S] Moving the timer's start back from Present comes too late in the
-  frame: 68 fps. With the clock jumping ahead: 120 fps, limit set to 60
-  (menus, race, pause and resume on Game Pass).
+  frame: 68 fps. With the clock jumping ahead on every look at the time:
+  120 fps in the menus, limit set to 60 (but see the next point).
 - [S] The limiter must stay on while nothing is presented. Skipped on every
   look at the time, the frame thread made 9 passes per shown frame (1 to 1.5
-  normally) and the game hung while a track loaded. One skip per Present:
-  loads normally.
+  normally) and the game hung while a track loaded. One skip per Present
+  (0.1.2 as released): loads normally.
+- [S] **One skip per Present does not lift a real 60 fps limit**: 68 fps in
+  the menus, 66 in a race (0.1.2 as released, Game Pass, 120 Hz xrsim, log:
+  mode 61, skipped). 60 without a headset session. With the game unlocked
+  the limit does not bind here and both copies run at 120, pause and resume
+  included.
+- [S] To test with a limit, set it in the game's settings file **and** run
+  with `render_size = 0`: otherwise the mod puts the file back to Unlocked
+  at launch. An earlier "race at 60" ran unlocked for that reason; check for
+  mode 61 in the log.
 - [S] Reflex: the game sets mode 0 and no limit; not involved here.
