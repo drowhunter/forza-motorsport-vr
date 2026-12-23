@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "common/rtti.h"
@@ -379,6 +380,29 @@ std::atomic<ULONGLONG> g_mainViewSince{0};
 std::atomic<void*> g_mainView{nullptr};
 std::atomic<ULONGLONG> g_mainSeen{0};
 std::atomic<bool> g_immersive{false};
+// Loading screen (see Tick): how often the cockpit camera had been switched
+// off when the main view appeared, and how far the view has travelled since.
+std::atomic<long long> g_switchedOffAtNewView{0};
+std::atomic<float> g_viewTravel{0.0f};
+
+// The distance the main view has moved, in metres. Jumps (the car being put
+// on the grid) do not count: 3 m a call is far above any car's speed.
+void TrackTravel(const float* view, bool newView) {
+    static float last[3] = {};
+    float at[3];
+    for (int i = 0; i < 3; ++i) {
+        at[i] = -(view[12] * view[i * 4] + view[13] * view[i * 4 + 1] + view[14] * view[i * 4 + 2]);
+    }
+    const float step = std::sqrt((at[0] - last[0]) * (at[0] - last[0]) +
+                                 (at[1] - last[1]) * (at[1] - last[1]) +
+                                 (at[2] - last[2]) * (at[2] - last[2]));
+    std::memcpy(last, at, sizeof(last));
+    if (newView) {
+        g_viewTravel.store(0.0f);
+    } else if (step < 3.0f) {
+        g_viewTravel.store(g_viewTravel.load() + step);
+    }
+}
 std::atomic<bool> g_poseLogged{false};
 
 bool ReadFloat(const void* object, size_t offset, float* out) {
@@ -604,6 +628,7 @@ bool OnSeamCall(void* self, const float* matrix, float* scratch) {
     void* previous = g_mainView.exchange(self);
     if (previous != self) {
         g_mainViewSince.store(::GetTickCount64());
+        g_switchedOffAtNewView.store(fov::SwitchedOff());
         float aspect = 0.0f;
         float fov = 0.0f;
         ReadFloat(self, 0x174, &aspect);
@@ -624,6 +649,7 @@ bool OnSeamCall(void* self, const float* matrix, float* scratch) {
     if (!SafeCopyMatrix(matrix, view)) {
         return false;
     }
+    TrackTravel(view, previous != self);
     ApplySeam(view, scratch);
     return true;
 }
@@ -779,21 +805,22 @@ bool GameIsForeground() {
 }  // namespace
 
 // Pause: the game keeps rendering the cockpit behind its pause menu. What
-// tells the two apart (docs/ENGINE-NOTES.md, Pause): the main view's
-// CPresentation (pointer at +0x8) holds a pointer at +0x4A8 only while the
-// game is paused (Steam). In the Game Pass copy that field held unrelated
-// values (set in one race, zero in another), so it uses the cockpit camera's
-// update calls instead.
+// tells the two apart (docs/ENGINE-NOTES.md, Pause) is which update functions
+// of the cockpit camera run. Only where that camera was not found: the main
+// view's CPresentation (pointer at +0x8) holds a pointer at +0x4A8 while the
+// game is paused (Steam only), but also while a finished rewind waits for
+// "Resume From Here", which belongs in the headset.
 constexpr size_t kPresentationOffset = 0x8;
 constexpr size_t kPausedOffset = 0x4A8;
 constexpr ULONGLONG kPausedAfterMs = 250;
 
 bool GamePausedByMarker();
 
-// The Game Pass copy: the cockpit camera's own update functions (fov.h).
+// The cockpit camera's own update functions (fov.h).
 bool GamePausedByCameraCalls() {
     static ULONGLONG since = 0;
     static int logged = -2;
+    static bool result = false;
     const int state = fov::DriverPausedState();
     if (state != logged) {
         logged = state;
@@ -801,17 +828,20 @@ bool GamePausedByCameraCalls() {
                  state == 1 ? "paused" : state == 0 ? "driving" : "not running");
     }
     const ULONGLONG now = ::GetTickCount64();
-    if (state != 1) {
+    // Not running at all (leaving the race from the pause menu): neither, so
+    // the last answer stands.
+    if (state == -1) return result;
+    if (state == 0) {
         since = 0;
-        return false;
+        return result = false;
     }
     if (since == 0) since = now;
-    return now - since >= kPausedAfterMs;
+    return result = now - since >= kPausedAfterMs;
 }
 
 bool GamePaused() {
-    if (vr12::CurrentGame().edition == vr12::Edition::GamePass) return GamePausedByCameraCalls();
-    return GamePausedByMarker();
+    if (fov::Available()) return GamePausedByCameraCalls();
+    return vr12::CurrentGame().edition != vr12::Edition::GamePass && GamePausedByMarker();
 }
 
 bool GamePausedByMarker() {
@@ -888,22 +918,34 @@ void Tick() {
     const ULONGLONG seen = cockpitOnly ? g_cockpitSeen.load() : g_mainSeen.load();
     const bool live = seen != 0 && ::GetTickCount64() - seen <= kImmersiveTimeoutMs;
     const bool paused = live && vr12::GetSettings().pauseScreen.load() && GamePaused();
-    // The loading screen before a race draws over a cockpit view the game
-    // renders for 0.3-0.6 s (run 7, Fujimi Kaido): immersive only once the
-    // view has been live for kSettleMs. Resuming from pause is immediate,
-    // because the view stays live under the pause menu.
+    // The next race's cockpit view is created and rendered while its
+    // loading screen is shown (0.3-11 s, longer at high resolutions; the
+    // loading picture is not in the game's UI layer, so it cannot be told
+    // apart). Loading is over once the game has switched the cockpit camera
+    // off (it does that before the pre-race menu), or, for a race without
+    // that menu, once the car has been driven: it stands still while loading.
+    constexpr float kDrivenMetres = 10.0f;
+    const bool loaded = !cockpitOnly || fov::SwitchedOff() > g_switchedOffAtNewView.load() ||
+                        g_viewTravel.load() >= kDrivenMetres;
+    // "Restart Race" also shows a loading screen over the cockpit, switching
+    // its camera off and on: every switch-off starts the wait again. Pausing
+    // and rewinding do not switch it.
+    static long long lastSwitchedOff = 0;
+    const long long switchedOff = fov::SwitchedOff();
+    const bool justSwitchedOff = std::exchange(lastSwitchedOff, switchedOff) != switchedOff;
+    // Immersive only once the view has been live for kSettleMs after loading:
+    // longer than kImmersiveTimeoutMs, for which the loading screen's view
+    // still counts as live. Resuming from pause is immediate, because the
+    // view stays live under the pause menu.
+    static_assert(kSettleMs > kImmersiveTimeoutMs);
     static ULONGLONG liveSince = 0;
     const ULONGLONG now = ::GetTickCount64();
-    if (!live) {
+    if (!live || !loaded || (cockpitOnly && justSwitchedOff)) {
         liveSince = 0;
     } else if (liveSince == 0) {
         liveSince = now;
     }
-    const bool settled = live && now - liveSince >= kSettleMs;
-    // The next race's cockpit view is created and rendered while its
-    // loading screen is shown (2026-12-13: 1.6-4 s after the view appears;
-    // the loading picture is not in the game's UI layer, so it cannot be
-    // told apart): a new main view counts only once it is kNewViewMs old.
+    const bool settled = liveSince != 0 && now - liveSince >= kSettleMs;
     const ULONGLONG since = g_mainViewSince.load();
     const bool established = since != 0 && now - since >= kNewViewMs;
     const bool immersive = settled && established && !paused;

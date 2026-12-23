@@ -148,10 +148,18 @@ bool Install() {
 
 bool Available() { return g_table != nullptr; }
 
+// Slot 5 runs once when the game switches to the cockpit camera, slot 6 once
+// when it switches away (Steam race, 2026-12-22).
+long long SwitchedOff() {
+    constexpr size_t kOff = 6;
+    return g_slots > kOff ? g_calls[kOff] : 0;
+}
+
 int DriverPausedState() {
     // Measured in Game Pass races (2026-12-14, 4 pauses): slots 7, 9, 10
     // run once a frame while driving and not at all in the pause menu, where
-    // slot 8 runs once a frame instead.
+    // slot 8 runs once a frame instead. While a finished rewind waits for
+    // "Resume From Here" both 7 and 8 run (2026-12-22): that is not paused.
     constexpr size_t kDriving = 7;
     constexpr size_t kPaused = 8;
     if (g_slots <= kPaused) return -1;

@@ -290,6 +290,9 @@ RTTI census (`build/camera_census.txt`, `tools/rtti_census`), RVAs:
   signal when set for 250 ms: four pauses by Esc and four by Start went
   to the virtual screen and back (xrsim layers: one quad at the screen
   distance while paused).
+- [S] 2026-12-22, both copies: +0x4A8 is also set while a finished rewind
+  waits for "Resume From Here". CCamDriver slots tell them apart: driving 7,
+  pause menu 8, rewind waiting 7 and 8. Both copies now use the slots.
 - [S] Rejected: "the view matrix stopped changing" (a car standing on the
   grid holds the same view for up to 2.6 s).
 
@@ -355,6 +358,19 @@ The next race's main view (vertical FOV 72, the cockpit) is created and
 rendered while the loading screen shows: in xrsim live from 1.5 s after
 creation for ~4 s; run 7 (user) a 0.6 s and a 0.3 s blip. The cockpit
 test passes during it. Fixed by requiring a view to be 6 s old.
+
+2026-12-22: not enough. At 4864x4016 (user's Steam log) the cockpit was
+rendered behind the loading screen for 10.9 and 9.7 s, so VR came on after 6 s.
+Measured in xrsim, both copies, 4 loads:
+
+- [S] CCamDriver slot 5 runs once when the game switches to the cockpit
+  camera, slot 6 once when it switches away. Loading ends with one slot-6
+  call, before the track fly-by and the pre-race menu; slot 5 runs again when
+  the race starts.
+- [S] The camera moves under 0.1 m while loading.
+- [S] "Restart Race" shows a loading screen too, with the cockpit
+  rendered for about 1 s behind it; slots 6 and 5 run at its start.
+- [S] Pausing and rewinding call neither slot.
 
 ## OFXR AER, 2026-12-14 (xrsim)
 

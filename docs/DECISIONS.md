@@ -293,3 +293,12 @@ Numbered, never deleted. Rejected ideas stay, marked Rejected.
     60 fps limit), several (late frames), a faster clock (80 fps), a vtable hook (the game exits), and
     moving the start time from Present (too late). The multiplayer limit is
     the game's rule for online races and stays in force.
+
+45. **Loading ends when the game switches the cockpit camera off**
+    (2026-12-22, 0.1.4). A new main view goes immersive only after that, or
+    after 10 m of driving for a race without a pre-race menu; every
+    switch-off starts the 1.5 s wait again (Restart Race). Replaces relying
+    on the 6 s age alone, which long loads outlast. Pause comes from the
+    cockpit camera's update calls in both copies, so a finished rewind stays
+    in VR. Rejected: a longer fixed time (load time depends on resolution
+    and PC).

@@ -186,3 +186,14 @@ Round 7c (Game Pass): restart the game, then race:
 Answers, rounds 7b and 7c (2026-12-14, Game Pass, headset): stays in VR
 while driving, pause menu on the virtual screen and back to VR on resume,
 sharp picture: yes to all three in both rounds.
+
+## Run 10: 0.1.4, loading and rewind
+
+User report on 0.1.3 (2026-12-22, Steam): the track was visible in VR
+behind the loading screen; after a rewind the picture went to the flat
+screen until the race was resumed. Fixed in 0.1.4, checked in xrsim.
+
+1. Load a race: loading screen on the virtual screen, black round it, all
+   the way to the pre-race menu?
+2. Rewind: still in VR while "Resume From Here" is shown?
+3. Pause and resume, and Restart Race: as expected?
