@@ -197,3 +197,6 @@ screen until the race was resumed. Fixed in 0.1.4, checked in xrsim.
    the way to the pre-race menu?
 2. Rewind: still in VR while "Resume From Here" is shown?
 3. Pause and resume, and Restart Race: as expected?
+
+Answer (2026-12-22): the user tested 0.1.4 in the headset and reported no
+problems (no per-question answers).
